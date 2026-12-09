@@ -60,6 +60,7 @@ def download(tickers: list[str], period: str, interval: str = "1d", chunk: int =
                 print(f"chunk {i}: attempt {attempt + 1} failed: {e}")
                 time.sleep(5 * (attempt + 1))
         time.sleep(pause)
+        print(f"{time.strftime('%H:%M:%S')}   {period} prices: {min(i + chunk, len(tickers))}/{len(tickers)} requested, {len(out)} received", flush=True)
     return out
 
 
