@@ -85,6 +85,7 @@ ss.setdefault("cfg", engine.Config())
 ss.setdefault("portfolio", {})
 ss.setdefault("alerts", [])
 ss.setdefault("ticker", "NVDA")
+ss.setdefault("selected", [])
 
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
@@ -236,9 +237,16 @@ if layer.startswith("1"):
                 and (not mpe or (engine.ok(s.get("fpe")) and 0 < s["fpe"] <= mpe)) and (mroic <= -50 or (engine.ok(s.get("roic")) and s["roic"] * 100 >= mroic))
                 and (not a200 or s["price"] > s["ma200"])]
         df = table(rows)[["Rank", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Accum.", "RS", "Fwd P/E", "ROIC %", "6-mo %"]]
-        ev = st.dataframe(df, hide_index=True, width="stretch", column_config=NUMCFG, on_select="rerun", selection_mode="single-row", height=520)
+        st.caption("Tick rows to select stocks, then open **2 · Analyze** in the sidebar to compare them and see each one in detail.")
+        ev = st.dataframe(df, hide_index=True, width="stretch", column_config=NUMCFG, on_select="rerun", selection_mode="multi-row", height=520, key="scr_table")
         if ev.selection.rows:
-            ss.ticker = df.iloc[ev.selection.rows[0]]["Ticker"]; st.info(f"Selected {ss.ticker}: open **2 · Analyze** or **3 · Act** in the sidebar.")
+            ss.selected = df.iloc[ev.selection.rows]["Ticker"].tolist()
+            ss.ticker = ss.selected[0]
+        if ss.get("selected"):
+            c1, c2 = st.columns([5, 1])
+            c1.info(f"Selected for Analyze: {', '.join(ss.selected)}")
+            if c2.button("Clear selection"):
+                ss.selected = []; st.rerun()
 
     with t2:
         st.subheader("Best opportunities")
@@ -300,30 +308,53 @@ if layer.startswith("1"):
 elif layer.startswith("2"):
     t1, t2 = st.tabs(["Stock tear sheet", "Method & weights"])
     with t1:
-        s = pick_ticker("an_t")
-        st.subheader(f"{s['t']} · {s['name']}")
-        st.caption(f"{s['sector']} · rank {s['rank']} of {len(U)} · {s['rating']}")
-        m = st.columns(7)
-        m[0].metric("Price", fmt_n(s["price"])); m[1].metric("Score", f"{s['score']:.0f}")
-        m[2].metric("V / Q / M", f"{s['value']:.0f} / {s['quality']:.0f} / {s['momentum']:.0f}")
-        m[3].metric("Accumulation", f"{s['accum']:.0f}"); m[4].metric("Risk", f"{s['risk']:.0f}")
-        m[5].metric("Intrinsic value (est.)", fmt_n(s.get("iv"))); m[6].metric("Discount to fair value", "< −200%" if engine.ok(s.get("mos")) and s["mos"] < -2 else fmt_pct(s.get("mos"), 0))
-        price_chart(s, "an")
-        a, b = st.columns(2)
-        with a:
-            breakdown("Value (50%)", s["value"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["v_detail"]])
-            breakdown("Momentum (30%)", s["momentum"], [(l, str(v) if k in ("rs",) else (f"{v:.0f}" if k == "accum" else fv(l, v)), p) for k, (l, v, p) in s["m_detail"].items()])
-        with b:
-            breakdown("Quality (20%)", s["quality"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["q_detail"]])
-            breakdown("Institutional accumulation", s["accum"], [(l, fv(l, v), p) for l, v, p, _ in s["a_detail"]])
-        st.subheader("Investment thesis")
-        st.caption("Generated from the numbers above, not from news.")
+        sel = [t for t in ss.get("selected", []) if t in BY]
+        scope = st.radio("Show", ["Stocks I selected in Discover", "Whole shortlist"] if sel else ["Whole shortlist"], horizontal=True,
+                         help="Tick rows in the Discover screener to build your selection.")
+        rows = [BY[t] for t in sel] if scope.startswith("Stocks I") else U
+        rows = sorted(rows, key=lambda x: -x["score"])
+        st.subheader(f"{len(rows)} stocks · click a row for the full breakdown")
+        adf = pd.DataFrame([{
+            "Rank": s["rank"], "Ticker": s["t"], "Company": s["name"], "Sector": s["sector"], "Price": s["price"], "Score": s["score"],
+            "Rating": s["rating"], "Value": s["value"], "Quality": s["quality"], "Momentum": s["momentum"], "Accum.": s["accum"], "Risk": s["risk"],
+            "Intrinsic value": s.get("iv"), "Discount %": (s["mos"] * 100 if engine.ok(s.get("mos")) else None),
+            "In buy zone": s["in_buy_zone"]} for s in rows])
+        acfg = NUMCFG | {c: st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f") for c in ["Score", "Value", "Quality", "Momentum", "Accum.", "Risk"]}
+        aev = st.dataframe(adf, hide_index=True, width="stretch", column_config=acfg, on_select="rerun", selection_mode="single-row",
+                           height=min(640, 38 + 35 * len(adf)), key="an_table")
+        if aev.selection.rows:
+            ss.ticker = adf.iloc[aev.selection.rows[0]]["Ticker"]
+        elif ss.ticker not in {x["t"] for x in rows}:
+            ss.ticker = rows[0]["t"]
+        s = BY[ss.ticker]
+        st.markdown(f"### {s['t']} · {s['name']}")
+        st.caption(f"{s['sector']} · rank {s['rank']} of {len(U)} · {s['rating']} · price {fmt_n(s['price'])} · score {s['score']:.0f} · "
+                   f"intrinsic value {fmt_n(s.get('iv'))} ({s['iv_method']})")
         th = engine.thesis(s, U)
-        c = st.columns(3)
-        for col_, (title, k_) in zip(c * 2, [("Why it is attractive", "why"), ("Why it may be mispriced", "mis"), ("Key risks", "risk"), ("Potential catalysts", "cat"), ("Technical outlook", "tech"), ("Fundamental outlook", "fund")]):
-            with col_:
-                st.markdown(f"**{title}**")
+        with st.expander("Price chart", expanded=True):
+            price_chart(s, "an")
+        with st.expander(f"Value score {s['value']:.0f}: metric by metric"):
+            breakdown("Value (50%)", s["value"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["v_detail"]])
+        with st.expander(f"Quality score {s['quality']:.0f}: metric by metric"):
+            breakdown("Quality (20%)", s["quality"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["q_detail"]])
+        with st.expander(f"Momentum score {s['momentum']:.0f}: metric by metric"):
+            breakdown("Momentum (30%)", s["momentum"], [(l, str(v) if k in ("rs",) else (f"{v:.0f}" if k == "accum" else fv(l, v)), p) for k, (l, v, p) in s["m_detail"].items()])
+        with st.expander(f"Institutional accumulation {s['accum']:.0f}"):
+            breakdown("Institutional accumulation", s["accum"], [(l, fv(l, v), p) for l, v, p, _ in s["a_detail"]])
+        with st.expander("Intrinsic value and discount to fair value"):
+            st.markdown(f"**{fmt_n(s.get('iv'))}** by {s['iv_method']} · discount to fair value "
+                        f"**{'< −200%' if engine.ok(s.get('mos')) and s['mos'] < -2 else fmt_pct(s.get('mos'), 0)}** · risk score {s['risk']:.0f}")
+            st.write(s["iv_note"])
+        for title, k_ in [("Why it is attractive", "why"), ("Why it may be mispriced", "mis"), ("Key risks", "risk"),
+                          ("Potential catalysts", "cat"), ("Technical outlook", "tech"), ("Fundamental outlook", "fund")]:
+            with st.expander(title):
                 st.markdown("\n".join(f"- {x}" for x in th[k_]) if isinstance(th[k_], list) else th[k_])
+        with st.expander("Trade plan summary (full plan in 3 · Act)"):
+            z = s["entries"]["Balanced"]
+            st.markdown(f"Balanced entry **{z['lo']:.2f}–{z['hi']:.2f}** · normal stop **{s['stops']['Normal']['v']:.2f}** · "
+                        f"target **{s['tp']:.2f}** ({s['tp_basis']}) · risk/reward **{s['rr']:.1f}** · "
+                        + ("in the buy zone now" if s["in_buy_zone"] else "not in the buy zone"))
+        st.caption("Thesis text is generated from the numbers, not from news.")
     with t2:
         st.subheader("Method & weights")
         st.write(("Every metric is a percentile rank against the whole scanned market" if SHORT else "Every metric is a percentile rank within the universe") + " (0 = worst, 100 = best), then averaged. Change weights and every page re-ranks.")

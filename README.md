@@ -3,7 +3,7 @@
 A live stock-ranking app built with Streamlit. A daily **whole-market scan** scores every liquid US-listed stock on **Value (50%)**, **Quality (20%)** and **Momentum (30%)** and keeps the **top 60** as your working shortlist. The app re-scores that shortlist on live prices every 5 minutes and turns each name into a trade plan, and an email alert watch runs every 15 minutes in market hours.
 
 - **1 · Discover**: Value × Momentum map, screener, Best Opportunities (ranked by score, margin of safety or risk/reward), backtester against the S&P 500, Nasdaq-100 and FTSE 100.
-- **2 · Analyze**: tear sheet per stock with each metric's percentile, an institutional accumulation score, an intrinsic value matched to the sector, and a generated thesis. Weights and rating thresholds can be edited.
+- **2 · Analyze**: comparison table of the stocks you tick in Discover; click one for dropdown sections with each metric's percentile, an institutional accumulation score, an intrinsic value matched to the sector, and a generated thesis. Weights and rating thresholds can be edited.
 - **3 · Act**: aggressive, balanced and conservative entry zones; tight, normal and wide stops; risk/reward and position sizing; portfolio mode; alerts.
 
 ## Specification
@@ -134,7 +134,7 @@ The app has five rule types: enters buy zone, becomes undervalued (discount ≥ 
 | Layer | Question | Pages |
 |---|---|---|
 | 1 · Discover | Which stocks meet my criteria? | Value × Momentum map, Top 10, screener, Best Opportunities, Backtest |
-| 2 · Analyze | Why do they meet my criteria? | Tear sheet (metric-by-metric percentiles, accumulation, intrinsic value, chart, thesis), Method & weights |
+| 2 · Analyze | Why do they meet my criteria? | Table of the stocks ticked in the Discover screener (or the whole shortlist): price, score, V/Q/M, accumulation, risk, intrinsic value, discount to fair value. Click a row for expandable sections below it: price chart, value/quality/momentum/accumulation breakdowns, intrinsic value, the six thesis sections, trade plan summary. Plus Method & weights. |
 | 3 · Act | Where do I enter, where's my stop, what's my risk/reward? | Trade plan with chart, entries, stops, R/R and sizing; Portfolio; Alerts |
 
 ## Project structure
