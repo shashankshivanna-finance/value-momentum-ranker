@@ -6,6 +6,148 @@ A live stock-ranking app built with Streamlit. It scores 67 liquid US large caps
 - **2 · Analyze**: tear sheet per stock with each metric's percentile, an institutional accumulation score, an intrinsic value matched to the sector, and a generated thesis. Weights and rating thresholds can be edited.
 - **3 · Act**: aggressive, balanced and conservative entry zones; tight, normal and wide stops; risk/reward and position sizing; portfolio mode; alerts.
 
+## Specification
+
+### Universe
+
+67 liquid, US-listed large caps across every sector (`vmrank/universe.py`). They include the earlier research names (NVDA, AMD, TSLA, AMZN, PLTR, META, GS, C, V, BRK-B, NKE, AVGO, XOM) and META, ASML, GOOG, MSFT and V from the original brief. Benchmarks: SPY (S&P 500), QQQ (Nasdaq-100) and ^FTSE (FTSE 100).
+
+### Scoring
+
+Each metric is turned into a **percentile rank within the universe**, from 0 (worst) to 100 (best). Each pillar score is the average of its metrics' ranks. An optional sector-neutral mode averages the universe rank with the rank inside the stock's own sector.
+
+| Pillar | Weight | Metrics (better direction) | Notes |
+|---|---|---|---|
+| **Value** | 50% | P/E ↓, Forward P/E ↓, PEG ↓, P/B ↓, EV/EBITDA ↓, EV/Sales ↓, FCF yield ↑ | A loss-maker (no positive multiple) scores 0 on that metric. EV metrics are skipped for financials. |
+| **Quality** | 20% | ROIC ↑, ROE ↑, ROA ↑, Gross margin ↑, Operating margin ↑, Debt/Equity ↓ | ROA, gross margin and D/E are skipped for financials. ROIC = operating income × (1 − 21%) ÷ (debt + equity − cash). |
+| **Momentum** | 30% | see below | |
+
+**Momentum score**: a weighted average of these components.
+
+| Component | Weight | Scoring |
+|---|---|---|
+| Price above 50-day MA | 10 | 100 if above, else 0 |
+| Price above 200-day MA | 10 | 100 if above, else 0 |
+| Golden cross | 10 | golden cross in the last 60 days 100 · 50-day above 200-day 80 · 50-day below 200-day 20 · death cross in the last 60 days 0 |
+| Relative Strength (RS) rating | 15 | 0.4 × 3-month + 0.2 × 6-month + 0.2 × 9-month + 0.2 × 12-month return, ranked 1–99 |
+| 3, 6 and 12-month returns | 10 each | percentile |
+| RSI trend | 8 | RSI(14) level (best at 50–70; penalised below 30 or above 80) blended with its 20-day change |
+| Volume trend | 7 | up-volume ÷ down-volume over 50 days, percentile |
+| Institutional accumulation | 10 | Accumulation score (below) |
+
+**Composite** = 50% Value + 20% Quality + 30% Momentum. Weights can be edited in the app.
+
+| Rating | Composite score |
+|---|---|
+| Strong Buy | ≥ 68 |
+| Buy | ≥ 57 |
+| Watchlist | ≥ 45 |
+| Avoid | < 45 |
+
+Because scores are percentiles, about half the universe sits below 50 by construction, so the ratings are relative rather than absolute.
+
+### Institutional Accumulation Model (0–100)
+
+| Signal | Weight | Source |
+|---|---|---|
+| Rising institutional ownership | 35% | Position change of the top holders in their latest 13F filings, weighted by stake (lags up to a quarter) |
+| Above-average volume | 25% | Up/down volume over 50 days (15%) and 20-day vs 100-day volume (10%, halved if the last month's return is negative) |
+| Price breaking resistance | 20% | 100 if the close is above the highest swing high of the prior 6 months; otherwise scaled by distance in ATRs |
+| Positive earnings revisions | 20% | **Proxy**: last EPS surprise (10%) and forward vs trailing EPS (10%). Free data has no revision history. |
+
+### Risk score (0–100, higher = riskier)
+
+Beta 25%, ATR as % of price 25%, drawdown from the 52-week high 20%, debt/equity 15% (skipped for financials), forward P/E 15%.
+
+### Intrinsic value (estimated)
+
+Cost of equity = risk-free rate + β (capped 0.8–1.8) × ERP. The method is matched to the sector:
+
+| Group | Method |
+|---|---|
+| Default (tech, consumer, industrials, healthcare equipment) | Two-stage FCF DCF: growth = blend of consensus EPS growth and sales growth (capped −5% to 25%) for 5 years, fading linearly to 3% terminal growth by year 10, less net debt |
+| Banks, brokers, AXP, Berkshire | Excess Returns: book value + PV of (ROE − Ke) × book, with ROE fading to Ke over 10 years |
+| Energy (XOM, CVX, COP) | EBITDA × 6.5 mid-cycle multiple less net debt (**EV/DACF proxy**) |
+| Pharma (LLY, JNJ, MRK, ABBV, PFE) | FCF DCF (**rNPV proxy**: free data has no pipeline detail) |
+| Conglomerates and diversified tech (GOOG, AMZN, MSFT, GE, HON) | FCF DCF (**SOTP proxy**: free data has no segment detail) |
+| Captive finance, utilities, negative FCF (DE, NEE, BA, …) | Equity DCF on forward EPS at 80% cash conversion |
+
+**Margin of safety** = 1 − price ÷ intrinsic value.
+
+### Entry Point Engine
+
+The engine collects candidate support levels below the price: swing lows (5-bar pivots over 1 year), Fibonacci 38.2/50/61.8% of the 52-week swing, the 50-day and 200-day MAs, the volume-profile point of control and top-5 high-volume nodes (30 bins, 1 year), and the 52-week low.
+
+| Entry | Rule |
+|---|---|
+| Aggressive | From the nearest support within 1 ATR up to the last price (or ½ ATR band) |
+| Balanced | Level closest to price − 1.5 ATR, searched 0.75–3 ATR below; prefers 50-day MA, Fib 38.2% or swing lows; zone = level ± 0.35 ATR |
+| Conservative | Level closest to price − 3.5 ATR, searched 2.25–6 ATR below; prefers 200-day MA, Fib 61.8%, POC or swing lows; zone = level ± 0.35 ATR |
+
+The app shows which levels converge at each zone.
+
+### Stop Loss Engine (relative to the balanced entry)
+
+| Stop | Rule |
+|---|---|
+| Tight | Just below the nearest swing low within 1 ATR, else entry − 1 ATR |
+| Normal | Next swing low more than 1.5 ATR below, minus ¼ ATR (if within 3 ATR), else entry − 2 ATR |
+| Wide | Major swing low 2.5–4.5 ATR below, minus ¼ ATR, else entry − 3 ATR |
+
+**Target** = intrinsic value, capped at the higher of the 52-week high and the analyst mean target. If the price is already above value, the target is the next resistance (or the 52-week high).
+**Risk/reward** = (target − balanced entry) ÷ (balanced entry − normal stop).
+**Buy zone** = price between the normal stop and the top of the balanced zone + ½ ATR.
+**Position size** = account × risk % ÷ (entry − stop).
+
+### Investment thesis
+
+Generated for every stock from its own numbers, not from news, in six sections: *Why it is attractive* (top-ranked metrics, ROIC vs cost of equity, growth); *Why it may be mispriced* (discount to value, PEG < 1, forward P/E vs sector median, recent underperformance against intact quality, institutional buying); *Key risks* (valuation, expectations, leverage, beta, trend, death cross, earnings miss, method caveats); *Potential catalysts* (next earnings date, a near golden cross, a resistance level, analyst target); *Technical outlook*; and *Fundamental outlook*.
+
+The technical outlook treats high or low RSI differently depending on valuation. High RSI on an undervalued stock reads as momentum confirming a re-rating. High RSI on an overvalued stock reads as momentum running ahead of value, with mean-reversion risk. Oversold on an undervalued stock is a value setup that should wait for a base. Oversold on an overvalued stock is not a buy signal.
+
+### Portfolio mode
+
+Holdings and weights can be edited, and portfolios can be saved and loaded as JSON. The page shows: portfolio score (weighted composite), sector diversification, average P/E (harmonic), average ROIC, average growth rate, risk concentration (largest position, largest sector, effective number of positions = 1 ÷ HHI, Avoid-rated and below-200-day holdings), weighted beta and risk score, and an expected return estimate. The estimate is dividend yield + growth (capped 25%) + ⅓ of the gap to intrinsic value (capped ±30%).
+
+### Backtesting module
+
+Build a screen from any metric with `>` or `<` (for example ROIC > 15, PEG < 1.5, Debt/Equity < 0.5). The matching stocks are held equal-weight with monthly rebalancing over 1, 3, 5 and 10 years. Optional point-in-time trend filters: price above its 10-month average, and positive 12-1 month return. Benchmarks are the S&P 500 (SPY total return), Nasdaq-100 (QQQ total return) and FTSE 100 (price index in GBP). The page reports total return, annualised return, maximum drawdown, and Sharpe ratio (risk-free rate 2.3%/yr, roughly the average 3-month T-bill rate for 2016–2026). **The selection is simulated**: it uses today's fundamentals on today's large caps, so results carry look-ahead and survivorship bias.
+
+### Alert system
+
+The app has five rule types: enters buy zone, becomes undervalued (discount ≥ x%), breaks resistance, exceeds a target score, and fundamentals deteriorate (quality falls x points, or forward EPS below trailing while sales shrink). Rules can target one stock or all stocks (`*`). In the app they are checked on every refresh. In the repo, `alerts.json` is checked by the scheduled GitHub Action (see below).
+
+### Three layers
+
+| Layer | Question | Pages |
+|---|---|---|
+| 1 · Discover | Which stocks meet my criteria? | Value × Momentum map, Top 10, screener, Best Opportunities, Backtest |
+| 2 · Analyze | Why do they meet my criteria? | Tear sheet (metric-by-metric percentiles, accumulation, intrinsic value, chart, thesis), Method & weights |
+| 3 · Act | Where do I enter, where's my stop, what's my risk/reward? | Trade plan with chart, entries, stops, R/R and sizing; Portfolio; Alerts |
+
+## Project structure
+
+```
+app.py                     Streamlit UI (three layers)
+vmrank/engine.py           technicals, intrinsic value, scoring, entry/stop engine, thesis, backtest
+vmrank/data.py             yfinance data layer + snapshot fallback
+vmrank/pipeline.py         joins prices and fundamentals, re-prices multiples, scores
+vmrank/alerts.py           alert rules (shared by app and scheduled watch)
+vmrank/universe.py         tickers and benchmarks
+data/                      snapshot from the 4 Dec 2026 close (fallback only)
+scripts/check_alerts.py    scheduled alert check
+scripts/make_snapshot.py   rebuilds the fundamentals snapshot from a Finviz dump
+alerts.json                rules watched by the GitHub Action
+.github/workflows/alerts.yml
+```
+
+## Known limitations
+
+- Yahoo data through yfinance is unofficial and can be rate-limited. If some stocks fail, the app uses the snapshot for them and says so.
+- Yahoo quotes can lag by a few minutes during market hours.
+- The institutional ownership change covers the top holders' latest 13F filings only.
+- Earnings revisions, rNPV, SOTP and EV/DACF are proxies, because free data lacks the inputs. They are labelled in the app.
+
 ## Data
 
 - Prices, fundamentals, institutional holders and earnings dates come from Yahoo Finance through `yfinance`. Prices are cached for 5 minutes and fundamentals for 6 hours. On every refresh, valuation multiples are rescaled to the live price.
