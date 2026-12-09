@@ -1,4 +1,4 @@
-"""Scheduled alert watch: score the universe on live data, check alert rules, email new triggers.
+"""Scheduled alert watch: score the shortlist on live data, check alert rules, email new triggers.
 
 Run by .github/workflows/alerts.yml every 15 minutes during US market hours and once after the close.
 
@@ -44,13 +44,24 @@ def load_rules() -> list[dict]:
     return json.loads(raw) if raw else json.loads((ROOT / "alerts.json").read_text())
 
 
-def load_fundamentals() -> dict:
+def universe() -> tuple[list[str], dict, list | None]:
+    """The scan's shortlist (with its stored fundamentals and market reference), or the original 67 before the first scan."""
+    sl = data.load_shortlist()
+    if sl:
+        return sl["tickers"], sl.get("fundamentals", {}), data.load_market_ref()
+    from vmrank.universe import UNIVERSE
+    return list(UNIVERSE), data.snapshot_fundamentals(), None
+
+
+def load_fundamentals(tickers: list[str], stored: dict) -> dict:
     f = CACHE / "fundamentals.json"
     if f.exists() and time.time() - f.stat().st_mtime < FUND_MAX_AGE:
-        return json.loads(f.read_text())
-    fund = data.live_fundamentals()
-    if len(fund) < 40:  # Yahoo throttled us: fall back to the last good copy, then the snapshot
-        return json.loads(f.read_text()) if f.exists() else data.snapshot_fundamentals()
+        cached = json.loads(f.read_text())
+        if set(tickers) <= set(cached):
+            return {t: cached[t] for t in tickers}
+    fund = data.live_fundamentals(tickers)
+    if len(fund) < len(tickers) * 0.6:  # Yahoo throttled us: use what the scan stored
+        return {t: stored[t] for t in tickers if t in stored} | fund
     f.write_text(json.dumps(fund))
     return fund
 
@@ -83,7 +94,8 @@ def main() -> None:
         return
     CACHE.mkdir(exist_ok=True)
     rf, erp = float(os.environ.get("RISK_FREE") or 0.0496), float(os.environ.get("ERP") or 0.0462)
-    U = pipeline.build(data.live_daily(), load_fundamentals(), rf, erp, engine.Config())
+    tickers, stored, ref = universe()
+    U = pipeline.build(data.live_daily(tickers), load_fundamentals(tickers, stored), rf, erp, engine.Config(), ref=ref)
     triggered = [r for r in evaluate(load_rules(), U) if r["Status"] == "Triggered"]
     key = lambda r: f"{r['Stock']}|{r['Rule']}"
     sent_f = CACHE / "sent.json"

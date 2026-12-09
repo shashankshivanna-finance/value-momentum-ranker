@@ -74,7 +74,7 @@ def snapshot_monthly() -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ fundamentals
-def _one(t: str) -> dict:
+def _one(t: str, light: bool = False) -> dict:
     import yfinance as yf
     tk = yf.Ticker(t)
     i = tk.info or {}
@@ -93,6 +93,10 @@ def _one(t: str) -> dict:
              salesg=g("revenueGrowth"), eps_ttm=g("trailingEps"), eps_next=g("forwardEps"), inst_own=g("heldPercentInstitutions"),
              beta=g("beta"), target=g("targetMeanPrice"), recom=g("recommendationMean"), divy=g("trailingAnnualDividendYield") or 0,
              payout=g("payoutRatio"), bvps=bv, _px=g("currentPrice") or g("regularMarketPrice"), income=g("netIncomeToCommon"), g5=None, inst_trans=None, surprise=None, next_earnings=None)
+    if light:  # info only: one request per ticker, used for the whole-market pass
+        if s["eps_ttm"] and s["eps_next"] and s["eps_ttm"] > 0:
+            s["g5"] = s["eps_next"] / s["eps_ttm"] - 1
+        return s
     try:
         ge = tk.growth_estimates
         if ge is not None and "+5y" in ge.index:
@@ -122,17 +126,17 @@ def _one(t: str) -> dict:
     return s
 
 
-def live_fundamentals(tickers=UNIVERSE, workers=4) -> dict[str, dict]:
+def live_fundamentals(tickers=UNIVERSE, workers=4, light=False) -> dict[str, dict]:
     out = {}
     with ThreadPoolExecutor(workers) as ex:
-        for t, r in zip(tickers, ex.map(lambda t: _safe(t), tickers)):
+        for t, r in zip(tickers, ex.map(lambda t: _safe(t, light), tickers)):
             if r: out[t] = r
     return out
 
 
-def _safe(t):
+def _safe(t, light=False):
     try:
-        r = _one(t)
+        r = _one(t, light)
         return r if r.get("mcap") else None
     except Exception:
         return None
@@ -140,6 +144,17 @@ def _safe(t):
 
 def snapshot_fundamentals() -> dict[str, dict]:
     return json.loads((SNAP / "snapshot_fundamentals.json").read_text())
+
+
+def load_shortlist() -> dict | None:
+    """data/shortlist.json written by scripts/scan_market.py, or None before the first scan."""
+    f = SNAP / "shortlist.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def load_market_ref() -> list[dict] | None:
+    f = SNAP / "market_ref.json"
+    return json.loads(f.read_text()) if f.exists() else None
 
 
 def now_utc() -> str:

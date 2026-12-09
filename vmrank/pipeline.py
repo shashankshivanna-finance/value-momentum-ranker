@@ -6,7 +6,7 @@ import copy
 from . import engine
 
 
-def build(daily: dict, fund: dict, rf: float, erp: float, cfg: engine.Config) -> list[dict]:
+def build(daily: dict, fund: dict, rf: float, erp: float, cfg: engine.Config, ref: list[dict] | None = None) -> list[dict]:
     U = []
     for t, f in fund.items():
         df = daily.get(t)
@@ -27,4 +27,4 @@ def build(daily: dict, fund: dict, rf: float, erp: float, cfg: engine.Config) ->
         s["weekly"] = df["Close"].iloc[::-1].iloc[::5].iloc[::-1].tail(104)
         engine.intrinsic_value(s, rf, erp)
         U.append(s)
-    return engine.score(U, cfg)
+    return engine.score(U, cfg, ref)

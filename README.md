@@ -1,6 +1,6 @@
 # Value + Momentum Ranker
 
-A live stock-ranking app built with Streamlit. It scores 67 liquid US large caps on **Value (50%)**, **Quality (20%)** and **Momentum (30%)**, ranks them, and turns each ranking into a trade plan.
+A live stock-ranking app built with Streamlit. A daily **whole-market scan** scores every liquid US-listed stock on **Value (50%)**, **Quality (20%)** and **Momentum (30%)** and keeps the **top 60** as your working shortlist. The app re-scores that shortlist on live prices every 5 minutes and turns each name into a trade plan, and an email alert watch runs every 15 minutes in market hours.
 
 - **1 · Discover**: Value × Momentum map, screener, Best Opportunities (ranked by score, margin of safety or risk/reward), backtester against the S&P 500, Nasdaq-100 and FTSE 100.
 - **2 · Analyze**: tear sheet per stock with each metric's percentile, an institutional accumulation score, an intrinsic value matched to the sector, and a generated thesis. Weights and rating thresholds can be edited.
@@ -8,13 +8,25 @@ A live stock-ranking app built with Streamlit. It scores 67 liquid US large caps
 
 ## Specification
 
-### Universe
+### Universe: whole-market scan → top-60 shortlist
 
-67 liquid, US-listed large caps across every sector (`vmrank/universe.py`). They include the earlier research names (NVDA, AMD, TSLA, AMZN, PLTR, META, GS, C, V, BRK-B, NKE, AVGO, XOM) and META, ASML, GOOG, MSFT and V from the original brief. Benchmarks: SPY (S&P 500), QQQ (Nasdaq-100) and ^FTSE (FTSE 100).
+`scripts/scan_market.py`, run by `.github/workflows/scan.yml` every weekday at 22:15 UTC (after the US close) and on demand:
+
+1. **Listings**: every US-listed common stock and ADR in Nasdaq Trader's symbol directory (Nasdaq, NYSE, NYSE American, NYSE Arca, Cboe BZX, IEX), roughly 6,000 names. ETFs, test issues, warrants, units, rights, preferreds, notes and SPAC shells are excluded.
+2. **Liquidity floor**: last price ≥ $5 and 20-day average dollar volume ≥ $20M, which leaves about 1,200–1,800 names. The 1,500 most liquid are scanned (`MAX_SCAN`).
+3. **Data**: two years of daily prices for every scanned name, plus Yahoo fundamentals. Fundamentals are cached for 7 days, so after the first run each daily scan refreshes only about a fifth of the market.
+4. **Score**: every name gets the full model below, with each metric ranked as a percentile across the **whole scanned market**.
+5. **Shortlist**: the top 180 candidates get full fundamentals (13F holder changes, earnings surprise, growth estimates) and are re-scored against the market. The top **60** by composite score become the shortlist.
+
+The results are committed to `data/shortlist.json` (names, scores, fundamentals) and `data/market_ref.json` (the market-wide metric values). Streamlit Cloud redeploys on the commit. The app and the alert watch then use the shortlist, and they keep ranking it against the market reference, so a score of 80 means top 20% of the market, not of the 60.
+
+The first scan takes 20–40 minutes, mostly fetching fundamentals. Later scans take about 10–15 minutes. If Yahoo throttles the run, the scan stops and the previous shortlist stays in place. Before the first scan the app falls back to 67 large caps (`vmrank/universe.py`). A sidebar toggle adds the earlier research names (NVDA, AMD, TSLA, AMZN, PLTR, META, GS, C, V, BRK-B, NKE, AVGO, XOM, ASML, GOOG, MSFT) next to the shortlist.
+
+Scan settings (environment variables or flags): `SHORTLIST_SIZE` (60), `MAX_SCAN` (1500), `MIN_DOLLAR_VOLUME` (20,000,000), `--min-price` (5), `FUND_BUDGET` (1600 fundamentals fetched per run).
 
 ### Scoring
 
-Each metric is turned into a **percentile rank within the universe**, from 0 (worst) to 100 (best). Each pillar score is the average of its metrics' ranks. An optional sector-neutral mode averages the universe rank with the rank inside the stock's own sector.
+Each metric is turned into a **percentile rank across the scanned market**, from 0 (worst) to 100 (best). Each pillar score is the average of its metrics' ranks. An optional sector-neutral mode averages the universe rank with the rank inside the stock's own sector.
 
 | Pillar | Weight | Metrics (better direction) | Notes |
 |---|---|---|---|
@@ -133,8 +145,11 @@ vmrank/engine.py           technicals, intrinsic value, scoring, entry/stop engi
 vmrank/data.py             yfinance data layer + snapshot fallback
 vmrank/pipeline.py         joins prices and fundamentals, re-prices multiples, scores
 vmrank/alerts.py           alert rules (shared by app and scheduled watch)
-vmrank/universe.py         tickers and benchmarks
-data/                      snapshot from the 4 Dec 2026 close (fallback only)
+vmrank/universe.py         fallback 67-name universe and benchmarks
+vmrank/market.py           US listings, chunked downloads, liquidity filter
+scripts/scan_market.py     whole-market scan → data/shortlist.json + data/market_ref.json
+.github/workflows/scan.yml daily scan, commits the shortlist
+data/                      shortlist + market reference (from the scan); snapshot from the 4 Dec 2026 close (fallback)
 scripts/check_alerts.py    scheduled alert check + email
 scripts/make_snapshot.py   rebuilds the fundamentals snapshot from a Finviz dump
 alerts.json                rules watched by the GitHub Action
@@ -142,6 +157,9 @@ alerts.json                rules watched by the GitHub Action
 ```
 
 ## Known limitations
+
+- Within a day the shortlist is fixed. A stock that newly qualifies joins at the next scan, after the close.
+- The market reference is refreshed by each scan, so momentum percentiles compare live values with market values from the last close.
 
 - Yahoo data through yfinance is unofficial and can be rate-limited. If some stocks fail, the app uses the snapshot for them and says so.
 - Yahoo quotes can lag by a few minutes during market hours.
@@ -167,7 +185,8 @@ streamlit run app.py
 1. Go to https://share.streamlit.io and sign in with GitHub.
 2. Click **Create app**, choose this repository, branch `main`, main file `app.py`.
 3. Optional: under **Advanced settings → Secrets**, add `RISK_FREE = 0.0496` and `ERP = 0.0462`.
-4. Deploy. The first load takes about a minute while fundamentals for all 67 stocks are pulled. After that, loads take seconds.
+4. Deploy. The first load takes about a minute while fundamentals for the shortlist are pulled. After that, loads take seconds.
+5. Run **Actions → Market scan → Run workflow** once to build the first shortlist; after that it runs every weekday.
 
 A private repository works with Streamlit Cloud once you grant it access to private repos.
 
@@ -175,7 +194,7 @@ A private repository works with Streamlit Cloud once you grant it access to priv
 
 `.github/workflows/alerts.yml` runs **every 15 minutes during US market hours** (09:30–16:45 New York time, weekdays; the cron fires 13:00–21:59 UTC and the script skips runs outside that window). Each run:
 
-1. pulls live prices for all 67 stocks; fundamentals are refreshed at most once every 20 hours and cached between runs;
+1. pulls live prices for the 60 shortlisted stocks; fundamentals are refreshed at most once every 20 hours and cached between runs;
 2. rescores the universe and checks your alert rules;
 3. **emails only new triggers**. An alert that keeps triggering is not re-sent; once it clears it re-arms and will email again next time it fires.
 

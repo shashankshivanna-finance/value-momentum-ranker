@@ -2,3 +2,4 @@ __pycache__/
 .streamlit/secrets.toml
 alerts_report.md
 .alert_cache/
+.scan_cache/

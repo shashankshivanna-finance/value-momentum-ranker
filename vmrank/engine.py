@@ -204,17 +204,30 @@ def _metric_score(s, metrics, peers, detail):
     return _avg(parts)
 
 
-def score(U: list[dict], cfg: Config) -> list[dict]:
+REF_FIELDS = ("t", "sector", "pe", "fpe", "peg", "pb", "evebitda", "evsales", "fcfy", "roic", "roe", "roa", "gm", "om", "de",
+              "inst_trans", "udv", "vol_trend", "surprise", "rev_proxy", "rs_raw", "r3m", "r6m", "r12m", "beta", "atr_pct", "dd")
+
+
+def ref_records(U: list[dict]) -> list[dict]:
+    """Compact copy of the fields percentiles are computed from, so a small list can be ranked against the whole market."""
+    def r(v):
+        return round(float(v), 5) if ok(v) else (v if isinstance(v, str) else None)
+    return [{k: r(s.get(k)) for k in REF_FIELDS} for s in U]
+
+
+def score(U: list[dict], cfg: Config, ref: list[dict] | None = None) -> list[dict]:
+    """Score U. Percentiles are taken against `ref` (e.g. the whole scanned market) when given, else against U itself."""
     U = [s for s in U if s.get("price")]
     for s in U:
         s["rs_raw"] = 0.4 * s["r3m"] + 0.2 * s["r6m"] + 0.2 * s["r9m"] + 0.2 * s["r12m"]
         s["rev_proxy"] = s["eps_next"] / s["eps_ttm"] - 1 if ok(s.get("eps_ttm")) and s["eps_ttm"] > 0 and ok(s.get("eps_next")) else None
         s["atr_pct"] = s["atr"] / s["price"]; s["dd"] = s["price"] / s["hi52"] - 1
-    col = lambda k: [x.get(k) for x in U]
+    R = ref if ref else U
+    col = lambda k: [x.get(k) for x in R]
     for s in U:
         vd, qd = [], []
-        vu = _metric_score(s, VALUE_METRICS, U, vd); qu = _metric_score(s, QUALITY_METRICS, U, qd)
-        peers = [x for x in U if x["sector"] == s["sector"]]
+        vu = _metric_score(s, VALUE_METRICS, R, vd); qu = _metric_score(s, QUALITY_METRICS, R, qd)
+        peers = [x for x in R if x["sector"] == s["sector"]]
         if cfg.sector_neutral and len(peers) >= 4:
             s["value"] = _avg([vu, _metric_score(s, VALUE_METRICS, peers, [])]); s["quality"] = _avg([qu, _metric_score(s, QUALITY_METRICS, peers, [])])
         else:
@@ -247,9 +260,9 @@ def score(U: list[dict], cfg: Config) -> list[dict]:
               "vol": ("Volume trend (up/down volume)", s["udv"], pct(col("udv"), s["udv"])),
               "accum": ("Institutional accumulation score", s["accum"], s["accum"])}
         s["momentum"] = _wavg([(v[2], MOM_W[k]) for k, v in md.items()]); s["m_detail"] = md
-        nonfin = [x.get("de") for x in U if not is_fin(x)]
-        fpes = [x["fpe"] if ok(x.get("fpe")) and x["fpe"] > 0 else None for x in U]
-        s["risk"] = _wavg([(pct(col("beta"), s.get("beta")), 25), (pct(col("atr_pct"), s["atr_pct"]), 25), (pct([-x["dd"] for x in U], -s["dd"]), 20),
+        nonfin = [x.get("de") for x in R if not is_fin(x)]
+        fpes = [x["fpe"] if ok(x.get("fpe")) and x["fpe"] > 0 else None for x in R]
+        s["risk"] = _wavg([(pct(col("beta"), s.get("beta")), 25), (pct(col("atr_pct"), s["atr_pct"]), 25), (pct([-x["dd"] for x in R if ok(x.get("dd"))], -s["dd"]), 20),
                            (None if is_fin(s) else pct(nonfin, s.get("de")), 15),
                            (pct(fpes, s["fpe"]) if ok(s.get("fpe")) and s["fpe"] > 0 else 90, 15)])
         W = (cfg.wV + cfg.wQ + cfg.wM) or 1

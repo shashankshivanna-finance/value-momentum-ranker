@@ -39,11 +39,16 @@ RF, ERP = _secret("RISK_FREE", 0.0496), _secret("ERP", 0.0462)
 PRICE_TTL = 300
 
 
+RESEARCH = ("NVDA", "AMD", "TSLA", "AMZN", "PLTR", "META", "GS", "C", "V", "BRK-B", "NKE", "AVGO", "XOM", "ASML", "GOOG", "MSFT")
+SHORT = data.load_shortlist()
+REF = data.load_market_ref()
+
+
 @st.cache_data(ttl=PRICE_TTL, show_spinner="Pulling live prices…")
-def get_daily():
+def get_daily(tickers: tuple):
     try:
-        d = data.live_daily()
-        if len(d) >= len(UNIVERSE) * 0.8:
+        d = data.live_daily(list(tickers))
+        if len(d) >= len(tickers) * 0.8:
             return d, "live", data.now_utc()
     except Exception as e:  # noqa: BLE001
         print("live prices failed:", e)
@@ -51,24 +56,24 @@ def get_daily():
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Pulling fundamentals (first load takes about a minute)…")
-def get_fund():
+def get_fund(tickers: tuple):
+    stored = (SHORT or {}).get("fundamentals", {}) | {k: v for k, v in data.snapshot_fundamentals().items() if k not in (SHORT or {}).get("fundamentals", {})}
     try:
-        f = data.live_fundamentals()
-        if len(f) >= len(UNIVERSE) * 0.8:
+        f = data.live_fundamentals(list(tickers))
+        if len(f) >= len(tickers) * 0.8:
             return f, "live"
-        if f:  # partial (e.g. Yahoo rate limit): fill the gaps from the snapshot
-            snap = data.snapshot_fundamentals()
-            return snap | f, f"live for {len(f)} of {len(UNIVERSE)}, snapshot for the rest"
+        if f:  # partial (e.g. Yahoo rate limit): fill the gaps from the last scan / snapshot
+            return {t: stored[t] for t in tickers if t in stored} | f, f"live for {len(f)} of {len(tickers)}, last scan for the rest"
     except Exception as e:  # noqa: BLE001
         print("live fundamentals failed:", e)
-    return data.snapshot_fundamentals(), "snapshot"
+    return {t: stored[t] for t in tickers if t in stored}, "last scan / snapshot"
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner="Pulling monthly history…")
-def get_monthly():
+def get_monthly(tickers: tuple):
     try:
-        m = data.live_monthly()
-        if m.shape[1] >= 60:
+        m = data.live_monthly(tuple(tickers) + tuple(BENCHMARKS))
+        if m.shape[1] >= len(tickers) * 0.8:
             return m, "live"
     except Exception as e:  # noqa: BLE001
         print("live monthly failed:", e)
@@ -85,6 +90,15 @@ ss.setdefault("ticker", "NVDA")
 with st.sidebar:
     st.markdown("## Value + Momentum")
     layer = st.radio("Layer", ["1 · Discover", "2 · Analyze", "3 · Act"], label_visibility="collapsed")
+    if SHORT:
+        st.markdown(f"**Universe:** top {len(SHORT['tickers'])} of {SHORT['universe']['scored']:,} US stocks scanned")
+        st.caption(f"Shortlist from the market scan of {SHORT['as_of']}. "
+                   f"Scores are ranked against the whole scanned market.")
+        add_research = st.toggle("Also show my research names", value=False, help=", ".join(RESEARCH))
+    else:
+        st.markdown(f"**Universe:** {len(UNIVERSE)} US large caps")
+        st.caption("No market scan yet: run the 'Market scan' GitHub Action to build the top-60 shortlist.")
+        add_research = False
     auto = st.toggle("Auto-refresh every 5 min", value=False, help="Re-pulls prices and recomputes everything.")
     if st.button("Refresh prices now", width="stretch"):
         get_daily.clear(); st.rerun()
@@ -96,10 +110,13 @@ if auto:
     except ImportError:
         st.sidebar.warning("streamlit-autorefresh not installed")
 
-daily, px_mode, px_time = get_daily()
-fund, f_mode = get_fund()
+TICKERS = tuple(dict.fromkeys((SHORT["tickers"] if SHORT else list(UNIVERSE)) + (list(RESEARCH) if add_research else [])))
+daily, px_mode, px_time = get_daily(TICKERS)
+fund, f_mode = get_fund(TICKERS)
 cfg: engine.Config = ss.cfg
-U = pipeline.build(daily, fund, RF, ERP, cfg)
+U = pipeline.build(daily, fund, RF, ERP, cfg, ref=REF if SHORT else None)
+for s_ in U:
+    s_["in_shortlist"] = bool(SHORT and s_["t"] in SHORT["tickers"])
 BY = {s["t"]: s for s in U}
 if ss.ticker not in BY: ss.ticker = U[0]["t"]
 
@@ -109,6 +126,8 @@ st.title("Value + Momentum ranking")
 if px_mode == "live":
     st.caption(f"Live Yahoo Finance prices as of {px_time} (market {'open' if open_now else 'closed'}; Yahoo quotes can lag by a few minutes) · "
                f"fundamentals: {f_mode} · {len(U)} stocks · rf {RF:.2%}, ERP {ERP:.2%} (Damodaran)")
+elif SHORT:
+    st.warning("Live data is unavailable from this server, so prices are from the bundled snapshot and only cover the original 67 names.")
 else:
     st.warning("Live data is unavailable from this server, so the app is showing the bundled snapshot from the 4 Dec 2026 close. "
                "On Streamlit Community Cloud yfinance normally reaches Yahoo and this banner disappears.")
@@ -260,7 +279,7 @@ if layer.startswith("1"):
             return True
         picks = [s["t"] for s in U if passes(s)]
         st.write(f"**{len(picks)} stocks pass today:** {', '.join(picks) or 'none'}")
-        monthly, m_mode = get_monthly()
+        monthly, m_mode = get_monthly(TICKERS)
         if picks:
             res = []
             for y in (1, 3, 5, 10):
@@ -307,7 +326,7 @@ elif layer.startswith("2"):
                 st.markdown("\n".join(f"- {x}" for x in th[k_]) if isinstance(th[k_], list) else th[k_])
     with t2:
         st.subheader("Method & weights")
-        st.write("Every metric is a percentile rank within the universe (0 = worst, 100 = best), then averaged. Change weights and every page re-ranks.")
+        st.write(("Every metric is a percentile rank against the whole scanned market" if SHORT else "Every metric is a percentile rank within the universe") + " (0 = worst, 100 = best), then averaged. Change weights and every page re-ranks.")
         c = st.columns(7)
         new = engine.Config(wV=c[0].number_input("Value %", 0, 100, int(cfg.wV)), wQ=c[1].number_input("Quality %", 0, 100, int(cfg.wQ)),
                             wM=c[2].number_input("Momentum %", 0, 100, int(cfg.wM)), strong=c[3].number_input("Strong Buy ≥", 0, 100, int(cfg.strong)),
