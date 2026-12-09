@@ -1,21 +1,50 @@
 name: Scheduled alert watch
 on:
   schedule:
-    - cron: "30 21 * * 1-5"   # 21:30 UTC on weekdays, after the US close
+    # Every 15 minutes, 13:00-21:59 UTC on weekdays. The script itself only acts from 09:30 to 16:45
+    # New York time, so this window covers both US daylight saving and standard time.
+    - cron: "*/15 13-21 * * 1-5"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even outside market hours"
+        type: boolean
+        default: false
 permissions:
   contents: read
-  issues: write
+concurrency:
+  group: alerts
+  cancel-in-progress: false
 jobs:
   watch:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt
-      - run: python scripts/check_alerts.py
-      - name: Open an issue when alerts fire
-        if: hashFiles('alerts_report.md') != ''
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh issue create --title "Alerts fired $(date -u +%F)" --body-file alerts_report.md
+      - name: Restore alert state
+        uses: actions/cache/restore@v4
+        with:
+          path: .alert_cache
+          key: alert-state-${{ github.run_id }}
+          restore-keys: alert-state-
+      - name: Check alerts and email new ones
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          ALERT_RULES: ${{ secrets.ALERT_RULES }}
+          RISK_FREE: ${{ vars.RISK_FREE }}
+          ERP: ${{ vars.ERP }}
+          FORCE_RUN: ${{ inputs.force && '1' || '0' }}
+        run: python scripts/check_alerts.py
+      - name: Save alert state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .alert_cache
+          key: alert-state-${{ github.run_id }}

@@ -115,7 +115,7 @@ Build a screen from any metric with `>` or `<` (for example ROIC > 15, PEG < 1.5
 
 ### Alert system
 
-The app has five rule types: enters buy zone, becomes undervalued (discount ≥ x%), breaks resistance, exceeds a target score, and fundamentals deteriorate (quality falls x points, or forward EPS below trailing while sales shrink). Rules can target one stock or all stocks (`*`). In the app they are checked on every refresh. In the repo, `alerts.json` is checked by the scheduled GitHub Action (see below).
+The app has five rule types: enters buy zone, becomes undervalued (discount ≥ x%), breaks resistance, exceeds a target score, and fundamentals deteriorate (quality falls x points, or forward EPS below trailing while sales shrink). Rules can target one stock or all stocks (`*`). In the app they are checked on every refresh. The scheduled GitHub Action checks them every 15 minutes in market hours and emails new triggers (see below).
 
 ### Three layers
 
@@ -135,7 +135,7 @@ vmrank/pipeline.py         joins prices and fundamentals, re-prices multiples, s
 vmrank/alerts.py           alert rules (shared by app and scheduled watch)
 vmrank/universe.py         tickers and benchmarks
 data/                      snapshot from the 4 Dec 2026 close (fallback only)
-scripts/check_alerts.py    scheduled alert check
+scripts/check_alerts.py    scheduled alert check + email
 scripts/make_snapshot.py   rebuilds the fundamentals snapshot from a Finviz dump
 alerts.json                rules watched by the GitHub Action
 .github/workflows/alerts.yml
@@ -171,9 +171,40 @@ streamlit run app.py
 
 A private repository works with Streamlit Cloud once you grant it access to private repos.
 
-## Scheduled alert watch
+## Scheduled alert watch (email)
 
-`.github/workflows/alerts.yml` runs at 21:30 UTC on weekdays. It scores the universe on live data and checks the rules in `alerts.json`. When a rule fires, it opens a GitHub issue, and GitHub emails you about it. To change what is watched, edit `alerts.json`. Rule types:
+`.github/workflows/alerts.yml` runs **every 15 minutes during US market hours** (09:30–16:45 New York time, weekdays; the cron fires 13:00–21:59 UTC and the script skips runs outside that window). Each run:
+
+1. pulls live prices for all 67 stocks; fundamentals are refreshed at most once every 20 hours and cached between runs;
+2. rescores the universe and checks your alert rules;
+3. **emails only new triggers**. An alert that keeps triggering is not re-sent; once it clears it re-arms and will email again next time it fires.
+
+Because this repository is public, the Actions log prints only counts, never tickers or rules, and the rules can be kept in a secret.
+
+### Setup (once)
+
+In the repository go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+
+| Secret | Value |
+|---|---|
+| `GMAIL_USER` | the Gmail address that sends the alerts |
+| `GMAIL_APP_PASSWORD` | a Gmail **app password** for that account (Google Account → Security → 2-Step Verification → App passwords). Not your normal password. |
+| `ALERT_EMAIL_TO` | where alerts go (can be the same address) |
+| `ALERT_RULES` | *optional* your rules as JSON (format below). If unset, the public `alerts.json` is used. |
+
+Optional repository **variables** `RISK_FREE` and `ERP` override the 4.96% / 4.62% defaults.
+
+To test, open **Actions → Scheduled alert watch → Run workflow**, tick *Run even outside market hours*, and run it.
+
+### Rule format
+
+```json
+[
+  {"t": "NVDA", "type": "zone",  "x": 0},
+  {"t": "META", "type": "under", "x": 10},
+  {"t": "*",    "type": "score", "x": 68}
+]
+```
 
 | type | fires when | x |
 |---|---|---|
@@ -181,8 +212,8 @@ A private repository works with Streamlit Cloud once you grant it access to priv
 | `under` | discount to intrinsic value ≥ x% | percent |
 | `break` | price closes above resistance | – |
 | `score` | composite score > x | score |
-| `det` | quality score falls by x points, or sales and EPS both shrink | points |
+| `det` | forward EPS below trailing while sales shrink (in the app, also: quality score falls x points since the alert was created) | points |
 
-Use `"t": "*"` to watch every stock. You can also run the watch by hand from the **Actions** tab.
+`"t": "*"` watches every stock. GitHub may start scheduled runs a few minutes late; public repositories have no Actions minute limit.
 
 Not investment advice.

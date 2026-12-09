@@ -1,21 +1,101 @@
-"""Scheduled watch: evaluate alerts.json against live data and write triggered alerts to alerts_report.md.
+"""Scheduled alert watch: score the universe on live data, check alert rules, email new triggers.
 
-Run by .github/workflows/alerts.yml on weekdays; the workflow opens a GitHub issue when something fires.
+Run by .github/workflows/alerts.yml every 15 minutes during US market hours and once after the close.
+
+Because the repository is public, nothing about the rules or the triggered stocks is printed to the
+Actions log; only counts are. Rules come from the ALERT_RULES secret (JSON) when it is set, else
+from alerts.json. Email goes through Gmail SMTP with an app password (secrets GMAIL_USER,
+GMAIL_APP_PASSWORD, ALERT_EMAIL_TO).
+
+State kept between runs in .alert_cache/ (restored by actions/cache, never committed):
+  fundamentals.json  refreshed once every 20 hours, so intraday runs only pull prices
+  sent.json          alerts already emailed; an alert re-arms once it stops triggering
 """
-import json, os, sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from vmrank import data, engine, pipeline
-from vmrank.alerts import evaluate
+from __future__ import annotations
 
-root = Path(__file__).resolve().parent.parent
-alerts = json.loads((root / "alerts.json").read_text())
-rf, erp = float(os.environ.get("RISK_FREE", 0.0496)), float(os.environ.get("ERP", 0.0462))
-U = pipeline.build(data.live_daily(), data.live_fundamentals(), rf, erp, engine.Config())
-hits = [r for r in evaluate(alerts, U) if r["Status"] == "Triggered"]
-out = root / "alerts_report.md"
-if hits:
-    lines = [f"Value + Momentum alerts, {data.now_utc()}", "", "| Stock | Rule | Detail |", "|---|---|---|"]
-    lines += [f"| {h['Stock']} | {h['Rule']} | {h['Detail']} |" for h in hits]
-    out.write_text("\n".join(lines))
-print(f"{len(U)} stocks scored, {len(hits)} alerts triggered")
+import json
+import os
+import smtplib
+import sys
+import time
+from datetime import datetime
+from email.message import EmailMessage
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from vmrank import data, engine, pipeline  # noqa: E402
+from vmrank.alerts import evaluate  # noqa: E402
+
+CACHE = ROOT / ".alert_cache"
+FUND_MAX_AGE = 20 * 3600
+
+
+def market_window(now: datetime) -> bool:
+    """True on weekdays from 09:30 to 16:45 New York time (covers the open and the after-close run)."""
+    if now.weekday() >= 5:
+        return False
+    return (9, 30) <= (now.hour, now.minute) <= (16, 45)
+
+
+def load_rules() -> list[dict]:
+    raw = os.environ.get("ALERT_RULES", "").strip()
+    return json.loads(raw) if raw else json.loads((ROOT / "alerts.json").read_text())
+
+
+def load_fundamentals() -> dict:
+    f = CACHE / "fundamentals.json"
+    if f.exists() and time.time() - f.stat().st_mtime < FUND_MAX_AGE:
+        return json.loads(f.read_text())
+    fund = data.live_fundamentals()
+    if len(fund) < 40:  # Yahoo throttled us: fall back to the last good copy, then the snapshot
+        return json.loads(f.read_text()) if f.exists() else data.snapshot_fundamentals()
+    f.write_text(json.dumps(fund))
+    return fund
+
+
+def send_email(hits: list[dict], when: str) -> None:
+    user, pw, to = os.environ.get("GMAIL_USER"), os.environ.get("GMAIL_APP_PASSWORD"), os.environ.get("ALERT_EMAIL_TO")
+    if not (user and pw and to):
+        print("Email secrets are not set; skipping send.")
+        return
+    msg = EmailMessage()
+    names = ", ".join(sorted({h["Stock"].split(" ")[0] for h in hits}))
+    msg["Subject"] = f"Value + Momentum alert: {names}"
+    msg["From"], msg["To"] = user, to
+    lines = [f"{len(hits)} new alert(s), {when}", ""] + [f"- {h['Stock']}: {h['Rule']} ({h['Detail']})" for h in hits]
+    lines += ["", "Model estimates, not investment advice."]
+    msg.set_content("\n".join(lines))
+    rows = "".join(f"<tr><td><b>{h['Stock']}</b></td><td>{h['Rule']}</td><td>{h['Detail']}</td></tr>" for h in hits)
+    msg.add_alternative(f"<p>{len(hits)} new alert(s), {when}</p><table cellpadding='6' style='border-collapse:collapse'>"
+                        f"<tr><th align='left'>Stock</th><th align='left'>Rule</th><th align='left'>Detail</th></tr>{rows}</table>"
+                        "<p style='color:#888'>Model estimates, not investment advice.</p>", subtype="html")
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+        s.login(user, pw)
+        s.send_message(msg)
+
+
+def main() -> None:
+    ny = datetime.now(ZoneInfo("America/New_York"))
+    if not market_window(ny) and os.environ.get("FORCE_RUN") != "1":
+        print("Outside US market hours; nothing to do.")
+        return
+    CACHE.mkdir(exist_ok=True)
+    rf, erp = float(os.environ.get("RISK_FREE") or 0.0496), float(os.environ.get("ERP") or 0.0462)
+    U = pipeline.build(data.live_daily(), load_fundamentals(), rf, erp, engine.Config())
+    triggered = [r for r in evaluate(load_rules(), U) if r["Status"] == "Triggered"]
+    key = lambda r: f"{r['Stock']}|{r['Rule']}"
+    sent_f = CACHE / "sent.json"
+    sent = set(json.loads(sent_f.read_text())) if sent_f.exists() else set()
+    now_keys = {key(r) for r in triggered}
+    new = [r for r in triggered if key(r) not in sent]
+    if new:
+        send_email(new, ny.strftime("%a %d %b %Y, %H:%M New York time"))
+    # keep only alerts that are still triggering, so one that clears and comes back emails again
+    sent_f.write_text(json.dumps(sorted(now_keys)))
+    print(f"{len(U)} stocks scored; {len(triggered)} alerts triggering; {len(new)} new, emailed.")
+
+
+if __name__ == "__main__":
+    main()
