@@ -22,21 +22,30 @@ EQUITY_DCF = {"DE", "NEE"}
 
 @dataclass
 class Config:
-    wV: float = 50
-    wQ: float = 20
-    wM: float = 30
-    strong: float = 68
-    buy: float = 57
-    watch: float = 45
+    wV: float = 35   # Value
+    wQ: float = 25   # Quality
+    wM: float = 20   # Momentum
+    wH: float = 10   # Financial health
+    wT: float = 10   # Technical setup
+    exceptional: float = 90
+    strong: float = 80
+    buy: float = 70
+    watch: float = 60
     sector_neutral: bool = False
 
 
-MOM_W = {"above50": 10, "above200": 10, "cross": 10, "rs": 15, "r3m": 10, "r6m": 10, "r12m": 10, "rsi": 8, "vol": 7, "accum": 10}
-VALUE_METRICS = [("pe", "P/E", -1, "loss"), ("fpe", "Forward P/E", -1, "loss"), ("peg", "PEG", -1, "loss"), ("pb", "P/B", -1, "skip"),
-                 ("evebitda", "EV/EBITDA", -1, "finskip"), ("evsales", "EV/Sales", -1, "finskip"), ("fcfy", "FCF yield", 1, "loss")]
-QUALITY_METRICS = [("roic", "ROIC", 1, "skip"), ("roe", "ROE", 1, "skip"), ("roa", "ROA", 1, "finskip"), ("gm", "Gross margin", 1, "finskip"),
-                   ("om", "Operating margin", 1, "skip"), ("de", "Debt/Equity", -1, "finskip")]
-PCT_KEYS = {"roic", "roe", "roa", "gm", "om", "fcfy"}
+RATINGS = ["Exceptional", "Strong Buy", "Buy", "Watchlist", "Avoid"]
+# (key, label, direction, missing-data rule). "loss": a loss-maker scores 0; "finskip": not used for banks/insurers; "skip": ignored if missing
+VALUE_METRICS = [("pe", "P/E", -1, "loss"), ("peg", "PEG", -1, "loss"), ("pb", "P/B", -1, "skip"),
+                 ("evebitda", "EV/EBITDA", -1, "finskip"), ("fcfy", "FCF yield", 1, "loss")]
+QUALITY_METRICS = [("roe", "ROE", 1, "skip"), ("roic", "ROIC", 1, "skip"), ("roa", "ROA", 1, "finskip"),
+                   ("om_std", "Operating-margin stability (std dev, 4 yrs)", -1, "skip")]
+HEALTH_METRICS = [("altman", "Altman Z-Score", 1, "finskip"), ("piotroski", "Piotroski F-Score (0-9)", 1, "skip"),
+                  ("de", "Debt/Equity", -1, "finskip"), ("int_cov", "Interest coverage (EBIT ÷ interest)", 1, "finskip")]
+MOM_W = {"r6m": 1, "r12m": 1, "rs": 1}
+TECH_W = {"rsi": 1, "above50": 1, "above200": 1, "cross": 1, "sr": 1}
+PCT_KEYS = {"roic", "roe", "roa", "gm", "om", "fcfy", "om_std", "vol1y", "mdd1y", "cfo_growth", "fcf_conv"}
+POSITIVE_ONLY = {"pe", "peg", "pb", "evebitda", "fpe", "evsales"}   # multiples: a non-positive value means losses
 
 
 def ok(x) -> bool:
@@ -98,6 +107,9 @@ def technicals(df: pd.DataFrame) -> dict | None:
         bins[min(29, max(0, int((C[j] - lo52) / bw)))] += V[j]
     poc = lo52 + (bins.argmax() + .5) * bw
     hvn = [lo52 + (k + .5) * bw for k in np.argsort(-bins)[:5]]
+    rets = np.diff(np.log(C[-253:]))
+    vol1y = float(rets.std() * np.sqrt(252))
+    c1 = C[-252:]; mdd1y = float((c1 / np.maximum.accumulate(c1) - 1).min())
     prior = [h for j, h in highs if n - 120 <= j < n - 10]
     res = max(prior) if prior else H[n - 120:n - 10].max()
     return dict(price=p, ma50=ma50, ma200=ma200, cross=cross, cross_ago=cross_ago, rsi=R[i], rsi20=R[i - 20],
@@ -105,7 +117,7 @@ def technicals(df: pd.DataFrame) -> dict | None:
                 vol_trend=v20 / v100 if v100 else 1, udv=up / dn if dn else 2, hi52=hi52, lo52=lo52,
                 swing_lows=sorted({round(x, 2) for _, x in lows if x < p}, reverse=True)[:6],
                 swing_highs=sorted({round(x, 2) for _, x in highs if x > p})[:4],
-                fib=fib, fib_dir="up" if jhi > jlo else "down", poc=poc, hvn=hvn, res=res, breakout=bool(p > res),
+                fib=fib, fib_dir="up" if jhi > jlo else "down", poc=poc, vol1y=vol1y, mdd1y=mdd1y, hvn=hvn, res=res, breakout=bool(p > res),
                 last_date=str(df.index[-1])[:10])
 
 
@@ -185,7 +197,7 @@ def _metric_score(s, metrics, peers, detail):
     parts = []
     for k, label, d, miss in metrics:
         v = s.get(k)
-        if d < 0 and k != "de" and ok(v) and v <= 0: v = None
+        if k in POSITIVE_ONLY and ok(v) and v <= 0: v = None
         if not ok(v):
             if miss == "loss": p = 0
             elif miss == "finskip" and is_fin(s):
@@ -196,7 +208,7 @@ def _metric_score(s, metrics, peers, detail):
             vals = []
             for x in peers:
                 y = x.get(k)
-                if d < 0 and k != "de" and ok(y) and y <= 0: y = None
+                if k in POSITIVE_ONLY and ok(y) and y <= 0: y = None
                 vals.append(y)
             p = pct(vals, v, d)
         detail.append(dict(k=k, label=label, v=s.get(k), p=p))
@@ -204,7 +216,8 @@ def _metric_score(s, metrics, peers, detail):
     return _avg(parts)
 
 
-REF_FIELDS = ("t", "sector", "pe", "fpe", "peg", "pb", "evebitda", "evsales", "fcfy", "roic", "roe", "roa", "gm", "om", "de",
+REF_FIELDS = ("t", "sector", "current_ratio", "vol1y", "mdd1y", "fcf_conv", "cfo_growth", "pe", "fpe", "peg", "pb", "evebitda", "evsales", "fcfy", "roic", "roe", "roa", "gm", "om", "om_std", "de",
+              "altman", "piotroski", "int_cov",
               "inst_trans", "udv", "vol_trend", "surprise", "rev_proxy", "rs_raw", "r3m", "r6m", "r12m", "beta", "atr_pct", "dd")
 
 
@@ -216,7 +229,11 @@ def ref_records(U: list[dict]) -> list[dict]:
 
 
 def score(U: list[dict], cfg: Config, ref: list[dict] | None = None) -> list[dict]:
-    """Score U. Percentiles are taken against `ref` (e.g. the whole scanned market) when given, else against U itself."""
+    """Score U. Percentiles are taken against `ref` (e.g. the whole scanned market) when given, else against U itself.
+
+    Final score = 35% Value + 25% Quality + 20% Momentum + 10% Financial health + 10% Technical setup (weights in cfg).
+    Accumulation and the 0-100 risk score (100 = safest) are computed alongside but are not part of the rank.
+    """
     U = [s for s in U if s.get("price")]
     for s in U:
         s["rs_raw"] = 0.4 * s["r3m"] + 0.2 * s["r6m"] + 0.2 * s["r9m"] + 0.2 * s["r12m"]
@@ -225,14 +242,41 @@ def score(U: list[dict], cfg: Config, ref: list[dict] | None = None) -> list[dic
     R = ref if ref else U
     col = lambda k: [x.get(k) for x in R]
     for s in U:
-        vd, qd = [], []
-        vu = _metric_score(s, VALUE_METRICS, R, vd); qu = _metric_score(s, QUALITY_METRICS, R, qd)
+        vd, qd, hd = [], [], []
+        vu = _metric_score(s, VALUE_METRICS, R, vd); qu = _metric_score(s, QUALITY_METRICS, R, qd); hu = _metric_score(s, HEALTH_METRICS, R, hd)
         peers = [x for x in R if x["sector"] == s["sector"]]
         if cfg.sector_neutral and len(peers) >= 4:
             s["value"] = _avg([vu, _metric_score(s, VALUE_METRICS, peers, [])]); s["quality"] = _avg([qu, _metric_score(s, QUALITY_METRICS, peers, [])])
+            s["health"] = _avg([hu, _metric_score(s, HEALTH_METRICS, peers, [])])
         else:
-            s["value"], s["quality"] = vu, qu
-        s["v_detail"], s["q_detail"] = vd, qd
+            s["value"], s["quality"], s["health"] = vu, qu, hu
+        s["v_detail"], s["q_detail"], s["h_detail"] = vd, qd, hd
+        # momentum: 6-month return, 12-month return, RS rating (equal weights)
+        s["rs"] = max(1, round(pct(col("rs_raw"), s["rs_raw"]) * 0.99))
+        md = {"r6m": ("6-month return", s["r6m"], pct(col("r6m"), s["r6m"])),
+              "r12m": ("12-month return", s["r12m"], pct(col("r12m"), s["r12m"])),
+              "rs": ("Relative Strength rating (1-99)", s["rs"], s["rs"])}
+        s["momentum"] = _wavg([(v[2], MOM_W[k]) for k, v in md.items()]); s["m_detail"] = md
+        # technical setup: RSI, 50/200-day MAs, cross, support/resistance
+        if s["ma50"] > s["ma200"]: cs = 100 if s["cross"] == "golden" and s["cross_ago"] <= 60 else 80
+        else: cs = 0 if s["cross"] == "death" and s["cross_ago"] <= 60 else 20
+        r = s["rsi"]
+        lvl = 10 if r < 30 else 10 + (r - 30) * 2.5 if r < 50 else 60 + (r - 50) * 2 if r <= 70 else 100 - (r - 70) * 4 if r <= 80 else 55
+        rsi_s = 0.5 * lvl + 0.5 * max(0, min(100, 50 + (r - s["rsi20"]) * 2.5))
+        sup = s["swing_lows"][0] if s["swing_lows"] else s["lo52"]
+        if s["breakout"]:
+            sr, sr_txt = 100, f"broke resistance {s['res']:.2f}"
+        else:
+            room = (s["res"] - s["price"]) / max(s["res"] - sup, 1e-9)
+            sr, sr_txt = max(0, min(90, 90 * room)), f"support {sup:.2f} · resistance {s['res']:.2f}"
+        cross_txt = f"{s['cross']} cross {s['cross_ago']}d ago" if s["cross"] else ("50 above 200" if s["ma50"] > s["ma200"] else "50 below 200")
+        td = {"rsi": ("RSI(14) level and 20-day trend", f"{r:.0f} (was {s['rsi20']:.0f})", rsi_s),
+              "above50": ("Price vs 50-day MA", s["price"] / s["ma50"] - 1, 100 if s["price"] > s["ma50"] else 0),
+              "above200": ("Price vs 200-day MA", s["price"] / s["ma200"] - 1, 100 if s["price"] > s["ma200"] else 0),
+              "cross": ("50/200-day cross", cross_txt, cs),
+              "sr": ("Support / resistance (room to resistance, breakout = 100)", sr_txt, sr)}
+        s["technical"] = _wavg([(v[2], TECH_W[k]) for k, v in td.items()]); s["t_detail"] = td
+        # institutional accumulation (shown, not ranked)
         rel = 100 if s["breakout"] else max(0, min(90, 100 * (1 - (s["res"] - s["price"]) / (3 * s["atr"]))))
         vt = pct(col("vol_trend"), s["vol_trend"]); vt = vt * (1 if (s.get("r1m") or 0) > 0 else 0.5) if vt is not None else None
         ad = [("Institutional ownership change (13F, top holders)", s.get("inst_trans"), pct(col("inst_trans"), s.get("inst_trans")), 35),
@@ -242,32 +286,24 @@ def score(U: list[dict], cfg: Config, ref: list[dict] | None = None) -> list[dic
               ("Last EPS surprise", s.get("surprise"), pct(col("surprise"), s.get("surprise")), 10),
               ("Forward EPS vs trailing (revision proxy)", s["rev_proxy"], pct(col("rev_proxy"), s["rev_proxy"]), 10)]
         s["accum"] = _wavg([(a[2], a[3]) for a in ad]); s["a_detail"] = ad
-        if s["ma50"] > s["ma200"]: cs = 100 if s["cross"] == "golden" and s["cross_ago"] <= 60 else 80
-        else: cs = 0 if s["cross"] == "death" and s["cross_ago"] <= 60 else 20
-        r = s["rsi"]
-        lvl = 10 if r < 30 else 10 + (r - 30) * 2.5 if r < 50 else 60 + (r - 50) * 2 if r <= 70 else 100 - (r - 70) * 4 if r <= 80 else 55
-        rsi_s = 0.5 * lvl + 0.5 * max(0, min(100, 50 + (r - s["rsi20"]) * 2.5))
-        s["rs"] = max(1, round(pct(col("rs_raw"), s["rs_raw"]) * 0.99))
-        cross_txt = f"{s['cross']} cross {s['cross_ago']}d ago" if s["cross"] else ("50 above 200" if s["ma50"] > s["ma200"] else "50 below 200")
-        md = {"above50": ("Price vs 50-day MA", s["price"] / s["ma50"] - 1, 100 if s["price"] > s["ma50"] else 0),
-              "above200": ("Price vs 200-day MA", s["price"] / s["ma200"] - 1, 100 if s["price"] > s["ma200"] else 0),
-              "cross": ("50/200-day cross", cross_txt, cs),
-              "rs": ("Relative Strength rating (1-99)", s["rs"], s["rs"]),
-              "r3m": ("3-month return", s["r3m"], pct(col("r3m"), s["r3m"])),
-              "r6m": ("6-month return", s["r6m"], pct(col("r6m"), s["r6m"])),
-              "r12m": ("12-month return", s["r12m"], pct(col("r12m"), s["r12m"])),
-              "rsi": ("RSI(14) level and 20-day trend", f"{r:.0f} (was {s['rsi20']:.0f})", rsi_s),
-              "vol": ("Volume trend (up/down volume)", s["udv"], pct(col("udv"), s["udv"])),
-              "accum": ("Institutional accumulation score", s["accum"], s["accum"])}
-        s["momentum"] = _wavg([(v[2], MOM_W[k]) for k, v in md.items()]); s["m_detail"] = md
-        nonfin = [x.get("de") for x in R if not is_fin(x)]
-        fpes = [x["fpe"] if ok(x.get("fpe")) and x["fpe"] > 0 else None for x in R]
-        s["risk"] = _wavg([(pct(col("beta"), s.get("beta")), 25), (pct(col("atr_pct"), s["atr_pct"]), 25), (pct([-x["dd"] for x in R if ok(x.get("dd"))], -s["dd"]), 20),
-                           (None if is_fin(s) else pct(nonfin, s.get("de")), 15),
-                           (pct(fpes, s["fpe"]) if ok(s.get("fpe")) and s["fpe"] > 0 else 90, 15)])
-        W = (cfg.wV + cfg.wQ + cfg.wM) or 1
-        s["score"] = (cfg.wV * (s["value"] or 0) + cfg.wQ * (s["quality"] or 0) + cfg.wM * (s["momentum"] or 0)) / W
-        s["rating"] = "Strong Buy" if s["score"] >= cfg.strong else "Buy" if s["score"] >= cfg.buy else "Watchlist" if s["score"] >= cfg.watch else "Avoid"
+        # risk score (0-100, 100 = safest): shown and used for position sizing, not part of the rank
+        nf = [x for x in R if not is_fin(x)]
+        fr = [("Debt/Equity", s.get("de"), None if is_fin(s) else pct([x.get("de") for x in nf], s.get("de"), -1)),
+              ("Interest coverage", s.get("int_cov"), None if is_fin(s) else pct([x.get("int_cov") for x in nf], s.get("int_cov"), 1)),
+              ("Current ratio", s.get("current_ratio"), None if is_fin(s) else pct([x.get("current_ratio") for x in nf], s.get("current_ratio"), 1))]
+        bq = [("ROIC", s.get("roic"), pct(col("roic"), s.get("roic"), 1)), ("ROA", s.get("roa"), None if is_fin(s) else pct(col("roa"), s.get("roa"), 1)),
+              ("Operating-margin stability (std dev)", s.get("om_std"), pct(col("om_std"), s.get("om_std"), -1))]
+        pr = [("Beta", s.get("beta"), pct(col("beta"), s.get("beta"), -1)), ("Volatility (1-yr, annualised)", s.get("vol1y"), pct(col("vol1y"), s.get("vol1y"), -1)),
+              ("Max drawdown (1 yr)", s.get("mdd1y"), pct(col("mdd1y"), s.get("mdd1y"), 1))]
+        eq = [("FCF conversion (FCF ÷ net income)", s.get("fcf_conv"), pct(col("fcf_conv"), s.get("fcf_conv"), 1)),
+              ("Operating cash-flow growth (yr/yr)", s.get("cfo_growth"), pct(col("cfo_growth"), s.get("cfo_growth"), 1))]
+        rk = {"Financial risk (40%)": (fr, 40), "Business quality (30%)": (bq, 30), "Price risk (15%)": (pr, 15), "Earnings quality (15%)": (eq, 15)}
+        s["r_detail"] = {k: (rows, _avg([r[2] for r in rows]), w) for k, (rows, w) in rk.items()}
+        s["risk"] = _wavg([(v[1], v[2]) for v in s["r_detail"].values()])
+        parts = [(s["value"], cfg.wV), (s["quality"], cfg.wQ), (s["momentum"], cfg.wM), (s["health"], cfg.wH), (s["technical"], cfg.wT)]
+        s["score"] = _wavg(parts) or 0   # a pillar with no data drops out and the others are re-weighted
+        s["rating"] = ("Exceptional" if s["score"] >= cfg.exceptional else "Strong Buy" if s["score"] >= cfg.strong else
+                       "Buy" if s["score"] >= cfg.buy else "Watchlist" if s["score"] >= cfg.watch else "Avoid")
         s["mos"] = 1 - s["price"] / s["iv"] if ok(s.get("iv")) else None
         plan(s)
     U.sort(key=lambda x: -x["score"])
@@ -339,12 +375,16 @@ def thesis(s: dict, U: list[dict]) -> dict:
         v = sorted(x for x in a if ok(x)); return v[len(v) // 2] if v else None
     sm3 = med([x["r3m"] for x in sect]); smpe = med([x["fpe"] if ok(x.get("fpe")) and x["fpe"] > 0 else None for x in sect])
     mos = s.get("mos"); under = ok(mos) and mos > 0.1; over = ok(mos) and mos < -0.2
-    top = sorted([d for d in s["v_detail"] + s["q_detail"] if d["p"] is not None], key=lambda d: -d["p"])[:3]
-    why = [f"Composite {s['score']:.0f}/100 ({s['rating']}): value {s['value']:.0f}, quality {s['quality']:.0f}, momentum {s['momentum']:.0f}."]
+    top = sorted([d for d in s["v_detail"] + s["q_detail"] + s["h_detail"] if d["p"] is not None], key=lambda d: -d["p"])[:3]
+    f0 = lambda x: "–" if not ok(x) else f"{x:.0f}"
+    why = [f"Overall {s['score']:.0f}/100 ({s['rating']}): value {f0(s['value'])}, quality {f0(s['quality'])}, momentum {f0(s['momentum'])}, "
+           f"financial health {f0(s['health'])}, technicals {f0(s['technical'])}."]
     if top:
         why.append("Strongest ranks in the universe: " + "; ".join(
             f"{d['label']} {_p(d['v']) if d['k'] in PCT_KEYS else _f(d['v'], 2)} ({d['p']:.0f}th pct)" for d in top) + ".")
     if ok(s.get("roic")) and s["roic"] > s["ke"]: why.append(f"ROIC {_p(s['roic'])} exceeds its {_p(s['ke'])} cost of equity, so growth creates value.")
+    if ok(s.get("piotroski")) and s["piotroski"] >= 7: why.append(f"Piotroski F-Score {s['piotroski']:.0f}/9: improving profitability, liquidity and efficiency.")
+    if ok(s.get("altman")) and not is_fin(s) and s["altman"] > 3: why.append(f"Altman Z-Score {s['altman']:.1f}: comfortably in the safe zone (above 3).")
     if ok(s.get("g5")) and s["g5"] > 0.12: why.append(f"Expected EPS growth of {_p(s['g5'])} a year.")
     mis = []
     if under: mis.append(f"Trades {_p(mos)} below the model's intrinsic value of {_f(s['iv'], 2)} ({s['iv_method']}).")
@@ -359,6 +399,10 @@ def thesis(s: dict, U: list[dict]) -> dict:
     risk = []
     if over: risk.append(f"Valuation: {_p(s['price'] / s['iv'] - 1)} above modelled intrinsic value.")
     if ok(s.get("fpe")) and s["fpe"] > 40: risk.append(f"High expectations: forward P/E {s['fpe']:.1f}.")
+    if ok(s.get("altman")) and not is_fin(s) and s["altman"] < 1.8: risk.append(f"Altman Z-Score {s['altman']:.1f}: in the distress zone (below 1.8).")
+    elif ok(s.get("altman")) and not is_fin(s) and s["altman"] < 3: risk.append(f"Altman Z-Score {s['altman']:.1f}: grey zone (1.8-3).")
+    if ok(s.get("piotroski")) and s["piotroski"] <= 3: risk.append(f"Piotroski F-Score {s['piotroski']:.0f}/9: weak or deteriorating fundamentals.")
+    if ok(s.get("int_cov")) and not is_fin(s) and s["int_cov"] < 3: risk.append(f"Interest coverage only {s['int_cov']:.1f}x.")
     if not is_fin(s) and ok(s.get("de")) and s["de"] > 1: risk.append(f"Leverage: debt/equity {s['de']:.2f}.")
     if ok(s.get("beta")) and s["beta"] > 1.5: risk.append(f"High beta ({s['beta']:.2f}): expect larger swings than the market.")
     if s["price"] < s["ma200"]: risk.append(f"Below its 200-day average ({s['ma200']:.2f}): the long-term trend is down.")

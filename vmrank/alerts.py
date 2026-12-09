@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from . import engine
 
-LABEL = {"zone": "Enters buy zone", "under": "Becomes undervalued", "break": "Breaks resistance", "score": "Score exceeds", "det": "Fundamentals deteriorate"}
+LABEL = {"zone": "Enters buy zone", "under": "Becomes undervalued", "break": "Breaks resistance", "score": "Overall score exceeds", "det": "Fundamentals deteriorate"}
 
 
 def test(a: dict, s: dict) -> tuple[bool, str]:

@@ -1,6 +1,6 @@
 # Value + Momentum Ranker
 
-A live stock-ranking app built with Streamlit. A daily **whole-market scan** scores every liquid US-listed stock on **Value (50%)**, **Quality (20%)** and **Momentum (30%)** and keeps the **top 60** as your working shortlist. The app re-scores that shortlist on live prices every 5 minutes and turns each name into a trade plan, and an email alert watch runs every 15 minutes in market hours.
+A live stock-ranking app built with Streamlit. A daily **whole-market scan** scores every liquid US-listed stock on **Value (35%)**, **Quality (25%)**, **Momentum (20%)**, **Financial health (10%)** and **Technical setup (10%)**, adds a 0–100 **risk score** (100 = safest), and keeps the **top 60** as your working shortlist. The app re-scores that shortlist on live prices every 5 minutes and turns each name into a trade plan, and an email alert watch runs every 15 minutes in market hours.
 
 - **1 · Discover**: Value × Momentum map, screener, Best Opportunities (ranked by score, margin of safety or risk/reward), backtester against the S&P 500, Nasdaq-100 and FTSE 100.
 - **2 · Analyze**: comparison table of the stocks you tick in Discover; click one for dropdown sections with each metric's percentile, an institutional accumulation score, an intrinsic value matched to the sector, and a generated thesis. Weights and rating thresholds can be edited.
@@ -14,11 +14,11 @@ A live stock-ranking app built with Streamlit. A daily **whole-market scan** sco
 
 1. **Listings**: every US-listed common stock and ADR in Nasdaq Trader's symbol directory (Nasdaq, NYSE, NYSE American, NYSE Arca, Cboe BZX, IEX), roughly 6,000 names. ETFs, test issues, warrants, units, rights, preferreds, notes and SPAC shells are excluded.
 2. **Liquidity floor**: last price ≥ $5 and 20-day average dollar volume ≥ $20M, which leaves about 1,200–1,800 names. The 1,500 most liquid are scanned (`MAX_SCAN`).
-3. **Data**: two years of daily prices for every scanned name, plus Yahoo fundamentals. Fundamentals are cached for 7 days, so after the first run each daily scan refreshes only about a fifth of the market.
-4. **Score**: every name gets the full model below, with each metric ranked as a percentile across the **whole scanned market**.
-5. **Shortlist**: the top 180 candidates get full fundamentals (13F holder changes, earnings surprise, growth estimates) and are re-scored against the market. The top **60** by composite score become the shortlist.
+3. **Data**: two years of daily prices for every scanned name, plus Yahoo fundamentals and annual financial statements (for Altman Z, Piotroski F, interest coverage, margin stability and cash-flow metrics). These are cached for 7 days, so after the first run each daily scan refreshes only about a fifth of the market.
+4. **Score**: every name gets the full model below (statements included), with each metric ranked as a percentile across the **whole scanned market**.
+5. **Shortlist**: the top 180 candidates get full fundamentals (13F holder changes, earnings surprise, growth estimates) and are re-scored against the market. The top **60** by overall score become the shortlist.
 
-The results are committed to `data/shortlist.json` (names, scores, fundamentals) and `data/market_ref.json` (the market-wide metric values). Streamlit Cloud redeploys on the commit. The app and the alert watch then use the shortlist, and they keep ranking it against the market reference, so a score of 80 means top 20% of the market, not of the 60.
+The results are committed to `data/shortlist.json` (names, scores, fundamentals) and `data/market_ref.json` (the market-wide metric values). Streamlit Cloud redeploys on the commit. The app and the alert watch then use the shortlist, and they keep ranking it against the market reference, so the scores mean the same thing as in the scan.
 
 The first scan takes 20–40 minutes, mostly fetching fundamentals. Later scans take about 10–15 minutes. If Yahoo throttles the run, the scan stops and the previous shortlist stays in place. Before the first scan the app falls back to 67 large caps (`vmrank/universe.py`). A sidebar toggle adds the earlier research names (NVDA, AMD, TSLA, AMZN, PLTR, META, GS, C, V, BRK-B, NKE, AVGO, XOM, ASML, GOOG, MSFT) next to the shortlist.
 
@@ -26,50 +26,77 @@ Scan settings (environment variables or flags): `SHORTLIST_SIZE` (60), `MAX_SCAN
 
 ### Scoring
 
-Each metric is turned into a **percentile rank across the scanned market**, from 0 (worst) to 100 (best). Each pillar score is the average of its metrics' ranks. An optional sector-neutral mode averages the universe rank with the rank inside the stock's own sector.
+Each metric is converted to a **percentile rank across the scanned market**, from 0 (worst) to 100 (best). A pillar's score is the average of its metrics' ranks. An optional sector-neutral mode averages the market rank with the rank inside the stock's own sector.
+
+**Overall score = 35% Value + 25% Quality + 20% Momentum + 10% Financial health + 10% Technical setup.** If a pillar has no data, it drops out and the others are re-weighted. You can change the weights in the app.
 
 | Pillar | Weight | Metrics (better direction) | Notes |
 |---|---|---|---|
-| **Value** | 50% | P/E ↓, Forward P/E ↓, PEG ↓, P/B ↓, EV/EBITDA ↓, EV/Sales ↓, FCF yield ↑ | A loss-maker (no positive multiple) scores 0 on that metric. EV metrics are skipped for financials. |
-| **Quality** | 20% | ROIC ↑, ROE ↑, ROA ↑, Gross margin ↑, Operating margin ↑, Debt/Equity ↓ | ROA, gross margin and D/E are skipped for financials. ROIC = operating income × (1 − 21%) ÷ (debt + equity − cash). |
-| **Momentum** | 30% | see below | |
+| **Value** | 35% | P/E ↓, PEG ↓, P/B ↓, EV/EBITDA ↓, FCF yield ↑ | A loss-maker (no positive multiple) scores 0 on that metric. EV/EBITDA is skipped for financials. |
+| **Quality** | 25% | ROE ↑, ROIC ↑, ROA ↑, operating-margin stability ↑ | Stability = standard deviation of yearly operating margin over the last 4 fiscal years (lower = more stable). ROA is skipped for financials. ROIC = operating income × (1 − 21%) ÷ (debt + equity − cash). |
+| **Momentum** | 20% | 6-month return ↑, 12-month return ↑, RS rating ↑ | Equal weights. RS = 0.4 × 3-month + 0.2 × 6-month + 0.2 × 9-month + 0.2 × 12-month return, ranked 1–99. |
+| **Financial health** | 10% | Altman Z-Score ↑, Piotroski F-Score ↑, Debt/Equity ↓, Interest coverage ↑ | Banks and insurers use Piotroski only, because Altman Z, D/E and coverage are not meaningful for them. |
+| **Technical setup** | 10% | RSI, price vs 50-day MA, price vs 200-day MA, golden/death cross, support/resistance | Equal weights; see below. |
 
-**Momentum score**: a weighted average of these components.
+**Ratings**
 
-| Component | Weight | Scoring |
-|---|---|---|
-| Price above 50-day MA | 10 | 100 if above, else 0 |
-| Price above 200-day MA | 10 | 100 if above, else 0 |
-| Golden cross | 10 | golden cross in the last 60 days 100 · 50-day above 200-day 80 · 50-day below 200-day 20 · death cross in the last 60 days 0 |
-| Relative Strength (RS) rating | 15 | 0.4 × 3-month + 0.2 × 6-month + 0.2 × 9-month + 0.2 × 12-month return, ranked 1–99 |
-| 3, 6 and 12-month returns | 10 each | percentile |
-| RSI trend | 8 | RSI(14) level (best at 50–70; penalised below 30 or above 80) blended with its 20-day change |
-| Volume trend | 7 | up-volume ÷ down-volume over 50 days, percentile |
-| Institutional accumulation | 10 | Accumulation score (below) |
-
-**Composite** = 50% Value + 20% Quality + 30% Momentum. Weights can be edited in the app.
-
-| Rating | Composite score |
+| Rating | Overall score |
 |---|---|
-| Strong Buy | ≥ 68 |
-| Buy | ≥ 57 |
-| Watchlist | ≥ 45 |
-| Avoid | < 45 |
+| Exceptional | 90–100 |
+| Strong Buy | 80–89 |
+| Buy | 70–79 |
+| Watchlist | 60–69 |
+| Avoid | < 60 |
 
-Because scores are percentiles, about half the universe sits below 50 by construction, so the ratings are relative rather than absolute.
+Because every metric is a percentile, an average stock scores about 50. Most of the market therefore lands in Avoid by design, and only stocks that are strong on most pillars at once reach 80+.
 
-### Institutional Accumulation Model (0–100)
+**Financial health formulas** (from the last annual statements):
+- *Altman Z* = 1.2 × working capital/TA + 1.4 × retained earnings/TA + 3.3 × EBIT/TA + 0.6 × market cap/total liabilities + 1.0 × sales/TA. Zones: > 3 safe, 1.8–3 grey, < 1.8 distress.
+- *Piotroski F* (0–9): the number of these tests passed in the latest fiscal year vs the prior one:
+  - positive net income
+  - positive operating cash flow
+  - ROA up
+  - cash flow > net income
+  - long-term debt/assets down
+  - current ratio up
+  - no new shares
+  - gross margin up
+  - asset turnover up
+
+  If one or two tests lack data, the score is scaled to 9.
+- *Interest coverage* = EBIT ÷ interest expense, capped at 100×.
+
+**Technical setup components** (each 0–100):
+
+| Component | Scoring |
+|---|---|
+| RSI(14) | Level (best at 50–70; penalised below 30 or above 80) blended with its 20-day change |
+| Price vs 50-day MA | 100 if above, else 0 |
+| Price vs 200-day MA | 100 if above, else 0 |
+| Golden/death cross | golden cross in the last 60 days 100 · 50-day above 200-day 80 · 50-day below 200-day 20 · death cross in the last 60 days 0 |
+| Support/resistance | breakout above the prior 6-month resistance = 100; otherwise 90 × (resistance − price) ÷ (resistance − nearest support), so more room to run scores higher |
+
+### Risk score (0–100, 100 = safest)
+
+The risk score is shown next to every stock and used for position sizing. **It is not part of the overall rank.**
+
+| Block | Weight | Metrics (safer direction) |
+|---|---|---|
+| Financial risk | 40% | Debt/Equity ↓, Interest coverage ↑, Current ratio ↑ (all skipped for financials) |
+| Business quality | 30% | ROIC ↑, ROA ↑ (skipped for financials), operating-margin stability ↑ |
+| Price risk | 15% | Beta ↓, 1-year annualised volatility ↓, 1-year max drawdown ↓ |
+| Earnings quality | 15% | FCF conversion (FCF ÷ net income) ↑, operating cash-flow growth (yr/yr) ↑ |
+
+**Sizing:** in 3 · Act, the base risk-per-trade is multiplied by 0.5 + risk score ÷ 100. The riskiest stocks get half the risk budget and the safest get 1.5×. Shares = account × adjusted risk % ÷ (entry − stop).
+
+### Institutional Accumulation Model (0–100, shown, not ranked)
 
 | Signal | Weight | Source |
 |---|---|---|
 | Rising institutional ownership | 35% | Position change of the top holders in their latest 13F filings, weighted by stake (lags up to a quarter) |
 | Above-average volume | 25% | Up/down volume over 50 days (15%) and 20-day vs 100-day volume (10%, halved if the last month's return is negative) |
-| Price breaking resistance | 20% | 100 if the close is above the highest swing high of the prior 6 months; otherwise scaled by distance in ATRs |
+| Price breaking resistance | 20% | 100 if the close is above the highest swing high of the prior 6 months, otherwise scaled by distance in ATRs |
 | Positive earnings revisions | 20% | **Proxy**: last EPS surprise (10%) and forward vs trailing EPS (10%). Free data has no revision history. |
-
-### Risk score (0–100, higher = riskier)
-
-Beta 25%, ATR as % of price 25%, drawdown from the 52-week high 20%, debt/equity 15% (skipped for financials), forward P/E 15%.
 
 ### Intrinsic value (estimated)
 
@@ -119,7 +146,7 @@ The technical outlook treats high or low RSI differently depending on valuation.
 
 ### Portfolio mode
 
-Holdings and weights can be edited, and portfolios can be saved and loaded as JSON. The page shows: portfolio score (weighted composite), sector diversification, average P/E (harmonic), average ROIC, average growth rate, risk concentration (largest position, largest sector, effective number of positions = 1 ÷ HHI, Avoid-rated and below-200-day holdings), weighted beta and risk score, and an expected return estimate. The estimate is dividend yield + growth (capped 25%) + ⅓ of the gap to intrinsic value (capped ±30%).
+Holdings and weights can be edited, and portfolios can be saved and loaded as JSON. The page shows: portfolio score (weighted overall score), sector diversification, average P/E (harmonic), average ROIC, average growth rate, risk concentration (largest position, largest sector, effective number of positions = 1 ÷ HHI, Avoid-rated and below-200-day holdings), weighted beta and risk score, and an expected return estimate. The estimate is dividend yield + growth (capped 25%) + ⅓ of the gap to intrinsic value (capped ±30%).
 
 ### Backtesting module
 
@@ -221,7 +248,7 @@ To test, open **Actions → Scheduled alert watch → Run workflow**, tick *Run 
 [
   {"t": "NVDA", "type": "zone",  "x": 0},
   {"t": "META", "type": "under", "x": 10},
-  {"t": "*",    "type": "score", "x": 68}
+  {"t": "*",    "type": "score", "x": 80}
 ]
 ```
 
@@ -230,7 +257,7 @@ To test, open **Actions → Scheduled alert watch → Run workflow**, tick *Run 
 | `zone` | price enters the buy zone | – |
 | `under` | discount to intrinsic value ≥ x% | percent |
 | `break` | price closes above resistance | – |
-| `score` | composite score > x | score |
+| `score` | overall score > x | score |
 | `det` | forward EPS below trailing while sales shrink (in the app, also: quality score falls x points since the alert was created) | points |
 
 `"t": "*"` watches every stock. GitHub may start scheduled runs a few minutes late; public repositories have no Actions minute limit.

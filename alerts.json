@@ -1,6 +1,6 @@
 [
   {"t": "NVDA", "type": "zone", "x": 0},
   {"t": "META", "type": "under", "x": 10},
-  {"t": "*", "type": "score", "x": 68},
+  {"t": "*", "type": "score", "x": 80},
   {"t": "*", "type": "break", "x": 0}
 ]

@@ -114,12 +114,12 @@ def main():
 
     out = {
         "as_of": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "method": "Value 50 / Quality 20 / Momentum 30, percentiles across the scanned market",
+        "method": "35% Value / 25% Quality / 20% Momentum / 10% Financial health / 10% Technicals, percentiles across the scanned market",
         "universe": {"listed": len(tickers), "priced": len(recent), "liquid": len(liq), "scanned": len(scan), "scored": len(U),
                      "min_price": a.min_price, "min_dollar_volume": a.min_dollar_volume},
         "tickers": [s["t"] for s in short],
         "rows": [{k: (round(s[k], 2) if isinstance(s.get(k), float) else s.get(k)) for k in
-                  ("rank", "t", "name", "sector", "price", "score", "rating", "value", "quality", "momentum", "accum")} for s in short],
+                  ("rank", "t", "name", "sector", "price", "score", "rating", "value", "quality", "momentum", "health", "technical", "risk", "accum", "altman", "piotroski")} for s in short],
         "fundamentals": {s["t"]: fund2[s["t"]] for s in short},
     }
     for i, r in enumerate(out["rows"]): r["rank"] = i + 1

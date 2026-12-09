@@ -27,6 +27,6 @@ for row in f["rows"]:
                   inst_own=g("Inst Own"), beta=g("Beta"), target=g("Target Price"), recom=g("Recom"),
                   divy=(num(div.split("(")[-1].rstrip(")")) if "(" in div else 0), payout=g("Payout"), bvps=g("Book/sh"),
                   income=g("Income"), g5=g("EPS next 5Y"), inst_trans=g("Inst Trans"),
-                  surprise=num((o.get("EPS/Sales Surpr.") or "").split(" ")[0]), next_earnings=None, last_earnings=o.get("Earnings"), _px=g("Price"))
+                  surprise=num((o.get("EPS/Sales Surpr.") or "").split(" ")[0]), next_earnings=None, last_earnings=o.get("Earnings"), _px=g("Price"), current_ratio=g("Current Ratio"))
 json.dump(res, open(out, "w"), indent=0)
 print(len(res))

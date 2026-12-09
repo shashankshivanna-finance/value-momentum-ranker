@@ -133,7 +133,7 @@ else:
     st.warning("Live data is unavailable from this server, so the app is showing the bundled snapshot from the 4 Dec 2026 close. "
                "On Streamlit Community Cloud yfinance normally reaches Yahoo and this banner disappears.")
 
-RATING_ORDER = ["Strong Buy", "Buy", "Watchlist", "Avoid"]
+RATING_ORDER = engine.RATINGS
 
 
 def fmt_pct(x, d=1): return "–" if not engine.ok(x) else f"{x*100:.{d}f}%"
@@ -143,14 +143,17 @@ def fmt_n(x, d=2): return "–" if not engine.ok(x) else f"{x:,.{d}f}"
 def table(rows):
     return pd.DataFrame([{
         "Rank": s["rank"], "Ticker": s["t"], "Company": s["name"], "Sector": s["sector"], "Price": s["price"], "Score": s["score"],
-        "Rating": s["rating"], "Value": s["value"], "Quality": s["quality"], "Momentum": s["momentum"], "Accum.": s["accum"], "Risk": s["risk"],
+        "Rating": s["rating"], "Value": s["value"], "Quality": s["quality"], "Momentum": s["momentum"], "Health": s["health"], "Technical": s["technical"],
+        "Risk (100=safest)": s["risk"], "Accum.": s["accum"], "Altman Z": s.get("altman"), "Piotroski": s.get("piotroski"),
         "RS": s["rs"], "Fwd P/E": s.get("fpe"), "ROIC %": (s["roic"] * 100 if engine.ok(s.get("roic")) else None),
         "Intrinsic value": s.get("iv"), "Discount %": (s["mos"] * 100 if engine.ok(s.get("mos")) else None),
         "Entry zone": f"{s['entries']['Balanced']['lo']:.2f}–{s['entries']['Balanced']['hi']:.2f}",
         "Stop": s["stops"]["Normal"]["v"], "R/R": s["rr"], "In buy zone": s["in_buy_zone"], "6-mo %": s["r6m"] * 100} for s in rows])
 
 
-NUMCFG = {c: st.column_config.NumberColumn(format="%.0f") for c in ["Score", "Value", "Quality", "Momentum", "Accum.", "Risk"]} | {
+PILLARS = ["Score", "Value", "Quality", "Momentum", "Health", "Technical", "Risk (100=safest)"]
+NUMCFG = {c: st.column_config.NumberColumn(format="%.0f") for c in PILLARS + ["Accum."]} | {
+    "Altman Z": st.column_config.NumberColumn(format="%.1f"), "Piotroski": st.column_config.NumberColumn(format="%.0f"),
     "Price": st.column_config.NumberColumn(format="%.2f"), "Intrinsic value": st.column_config.NumberColumn(format="%.2f"),
     "Stop": st.column_config.NumberColumn(format="%.2f"), "R/R": st.column_config.NumberColumn(format="%.1f"),
     "Discount %": st.column_config.NumberColumn(format="%.0f%%"), "ROIC %": st.column_config.NumberColumn(format="%.1f"),
@@ -203,11 +206,11 @@ if layer.startswith("1"):
         c1, c2 = st.columns([3, 2])
         with c1:
             st.subheader("Which stocks are cheap and starting to rise?")
-            col = {"Strong Buy": VERM, "Buy": "#ff9a7c", "Watchlist": "#b9b1ad", "Avoid": "#dcd6d3"}
+            col = {"Exceptional": "#b81d00", "Strong Buy": VERM, "Buy": "#ff9a7c", "Watchlist": "#b9b1ad", "Avoid": "#dcd6d3"}
             fig = go.Figure()
             for r in RATING_ORDER[::-1]:
                 g = [s for s in U if s["rating"] == r]
-                fig.add_scatter(x=[s["value"] for s in g], y=[s["momentum"] for s in g], mode="markers+text" if r in ("Strong Buy", "Buy") else "markers",
+                fig.add_scatter(x=[s["value"] for s in g], y=[s["momentum"] for s in g], mode="markers+text" if r in ("Exceptional", "Strong Buy", "Buy") else "markers",
                                 text=[s["t"] for s in g], textposition="middle right", name=r,
                                 marker=dict(size=[6 + s["quality"] / 8 for s in g], color=col[r], line=dict(width=0)),
                                 hovertemplate="%{customdata}<extra></extra>",
@@ -221,7 +224,7 @@ if layer.startswith("1"):
         with c2:
             st.subheader("Top 10")
             for s in U[:10]:
-                cls = "sb" if s["rating"] == "Strong Buy" else "b" if s["rating"] == "Buy" else ""
+                cls = "sb" if s["rating"] in ("Exceptional", "Strong Buy") else "b" if s["rating"] == "Buy" else ""
                 st.markdown(f"**{s['rank']}. {s['t']}** {s['name']} — **{s['score']:.0f}** <span class='{cls}'>{s['rating']}</span>", unsafe_allow_html=True)
             cnt = pd.Series([s["rating"] for s in U]).value_counts()
             st.caption(" · ".join(f"{cnt.get(r, 0)} {r}" for r in RATING_ORDER))
@@ -236,7 +239,7 @@ if layer.startswith("1"):
         rows = [s for s in U if (not sec or s["sector"] in sec) and (not rt or s["rating"] in rt) and s["score"] >= mn
                 and (not mpe or (engine.ok(s.get("fpe")) and 0 < s["fpe"] <= mpe)) and (mroic <= -50 or (engine.ok(s.get("roic")) and s["roic"] * 100 >= mroic))
                 and (not a200 or s["price"] > s["ma200"])]
-        df = table(rows)[["Rank", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Accum.", "RS", "Fwd P/E", "ROIC %", "6-mo %"]]
+        df = table(rows)[["Rank", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Health", "Technical", "Risk (100=safest)", "RS", "Fwd P/E", "ROIC %", "6-mo %"]]
         st.caption("Tick rows to select stocks, then open **2 · Analyze** in the sidebar to compare them and see each one in detail.")
         ev = st.dataframe(df, hide_index=True, width="stretch", column_config=NUMCFG, on_select="rerun", selection_mode="multi-row", height=520, key="scr_table")
         if ev.selection.rows:
@@ -251,14 +254,14 @@ if layer.startswith("1"):
     with t2:
         st.subheader("Best opportunities")
         st.markdown("Intrinsic values, entries, stops and risk/reward are model estimates <span class='tag est'>estimated</span> on live prices and fundamentals <span class='tag real'>real</span>.", unsafe_allow_html=True)
-        k = st.radio("Rank by", ["1 · Value + Momentum score", "2 · Margin of safety", "3 · Risk/reward"], horizontal=True)
+        k = st.radio("Rank by", ["1 · Overall score", "2 · Margin of safety", "3 · Risk/reward"], horizontal=True)
         key = {"1": "score", "2": "mos", "3": "rr"}[k[0]]
         hide = st.checkbox("Hide Avoid", key="hideav")
         rows = sorted([s for s in U if not hide or s["rating"] != "Avoid"],
                       key=lambda s: -(s.get(key) if engine.ok(s.get(key)) else -1e9))
         df = table(rows)
         df.insert(0, "#", range(1, len(df) + 1))
-        st.dataframe(df[["#", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Risk", "Intrinsic value",
+        st.dataframe(df[["#", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Health", "Technical", "Risk (100=safest)", "Intrinsic value",
                          "Discount %", "Entry zone", "Stop", "R/R", "In buy zone"]], hide_index=True, width="stretch", column_config=NUMCFG, height=640)
         st.caption("Entry = balanced entry zone; Stop = normal stop; R/R = (target − entry) ÷ (entry − stop). Target = intrinsic value capped at the higher of the "
                    "52-week high and analyst target, or next resistance when price is above value. Risk: higher = riskier.")
@@ -270,7 +273,9 @@ if layer.startswith("1"):
                     "Only the trend rules are applied point-in-time.", unsafe_allow_html=True)
         METRICS = {"ROIC %": ("roic", 100), "ROE %": ("roe", 100), "PEG": ("peg", 1), "P/E": ("pe", 1), "Forward P/E": ("fpe", 1), "Debt/Equity": ("de", 1),
                    "Gross margin %": ("gm", 100), "Operating margin %": ("om", 100), "FCF yield %": ("fcfy", 100), "EV/EBITDA": ("evebitda", 1),
-                   "EPS growth est. %": ("g5", 100), "Value score": ("value", 1), "Quality score": ("quality", 1), "Momentum score": ("momentum", 1), "Composite score": ("score", 1)}
+                   "EPS growth est. %": ("g5", 100), "Value score": ("value", 1), "Quality score": ("quality", 1), "Momentum score": ("momentum", 1),
+                   "Financial health score": ("health", 1), "Technical score": ("technical", 1), "Risk score (100=safest)": ("risk", 1),
+                   "Altman Z": ("altman", 1), "Piotroski F": ("piotroski", 1), "Interest coverage": ("int_cov", 1), "Overall score": ("score", 1)}
         default = pd.DataFrame([["ROIC %", ">", 15.0], ["PEG", "<", 1.5], ["Debt/Equity", "<", 0.5]], columns=["Metric", "Op", "Value"])
         crit = st.data_editor(ss.get("crit", default), num_rows="dynamic", width="stretch", key="crit_ed",
                               column_config={"Metric": st.column_config.SelectboxColumn(options=list(METRICS)), "Op": st.column_config.SelectboxColumn(options=[">", "<"])})
@@ -316,10 +321,11 @@ elif layer.startswith("2"):
         st.subheader(f"{len(rows)} stocks · click a row for the full breakdown")
         adf = pd.DataFrame([{
             "Rank": s["rank"], "Ticker": s["t"], "Company": s["name"], "Sector": s["sector"], "Price": s["price"], "Score": s["score"],
-            "Rating": s["rating"], "Value": s["value"], "Quality": s["quality"], "Momentum": s["momentum"], "Accum.": s["accum"], "Risk": s["risk"],
+            "Rating": s["rating"], "Value": s["value"], "Quality": s["quality"], "Momentum": s["momentum"], "Health": s["health"],
+            "Technical": s["technical"], "Risk (100=safest)": s["risk"], "Accum.": s["accum"],
             "Intrinsic value": s.get("iv"), "Discount %": (s["mos"] * 100 if engine.ok(s.get("mos")) else None),
             "In buy zone": s["in_buy_zone"]} for s in rows])
-        acfg = NUMCFG | {c: st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f") for c in ["Score", "Value", "Quality", "Momentum", "Accum.", "Risk"]}
+        acfg = NUMCFG | {c: st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f") for c in PILLARS + ["Accum."]}
         aev = st.dataframe(adf, hide_index=True, width="stretch", column_config=acfg, on_select="rerun", selection_mode="single-row",
                            height=min(640, 38 + 35 * len(adf)), key="an_table")
         if aev.selection.rows:
@@ -333,17 +339,32 @@ elif layer.startswith("2"):
         th = engine.thesis(s, U)
         with st.expander("Price chart", expanded=True):
             price_chart(s, "an")
-        with st.expander(f"Value score {s['value']:.0f}: metric by metric"):
-            breakdown("Value (50%)", s["value"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["v_detail"]])
-        with st.expander(f"Quality score {s['quality']:.0f}: metric by metric"):
-            breakdown("Quality (20%)", s["quality"], [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in s["q_detail"]])
-        with st.expander(f"Momentum score {s['momentum']:.0f}: metric by metric"):
-            breakdown("Momentum (30%)", s["momentum"], [(l, str(v) if k in ("rs",) else (f"{v:.0f}" if k == "accum" else fv(l, v)), p) for k, (l, v, p) in s["m_detail"].items()])
+        f0 = lambda x: "–" if not engine.ok(x) else f"{x:.0f}"
+        det = lambda D: [(d["label"] + (f" ({d['note']})" if d.get("note") else ""), fv(d["k"], d["v"]), d["p"]) for d in D]
+        with st.expander(f"Value {f0(s['value'])} ({cfg.wV:.0f}%): metric by metric"):
+            breakdown("Value", s["value"] or 0, det(s["v_detail"]))
+        with st.expander(f"Quality {f0(s['quality'])} ({cfg.wQ:.0f}%): metric by metric"):
+            breakdown("Quality", s["quality"] or 0, det(s["q_detail"]))
+        with st.expander(f"Momentum {f0(s['momentum'])} ({cfg.wM:.0f}%): metric by metric"):
+            breakdown("Momentum", s["momentum"] or 0, [(l, str(v) if k == "rs" else fv(l, v), p) for k, (l, v, p) in s["m_detail"].items()])
+        with st.expander(f"Financial health {f0(s['health'])} ({cfg.wH:.0f}%): Altman Z, Piotroski F, leverage, coverage"):
+            breakdown("Financial health", s["health"] or 0, det(s["h_detail"]))
+            if s.get("piotroski_tests"):
+                st.markdown("**Piotroski tests:** " + " · ".join(("✅ " if v else "❌ ") + k for k, v in s["piotroski_tests"].items()))
+            if engine.ok(s.get("altman")) and not engine.is_fin(s):
+                z = s["altman"]; st.caption(f"Altman Z {z:.2f}: " + ("safe zone (> 3)" if z > 3 else "grey zone (1.8–3)" if z >= 1.8 else "distress zone (< 1.8)"))
+            elif engine.is_fin(s):
+                st.caption("Altman Z, debt/equity and interest coverage are not meaningful for banks and insurers, so health uses the Piotroski score only.")
+        with st.expander(f"Technical setup {f0(s['technical'])} ({cfg.wT:.0f}%): RSI, 50/200-day, cross, support/resistance"):
+            breakdown("Technical setup", s["technical"] or 0, [(l, fv(l, v), p) for k, (l, v, p) in s["t_detail"].items()])
+        with st.expander(f"Risk score {f0(s['risk'])} / 100 (100 = safest; not in the rank, used for sizing)"):
+            for name, (rows_, sc, w) in s["r_detail"].items():
+                breakdown(f"{name}", sc or 0, [(l, fv(l, v), p) for l, v, p in rows_])
         with st.expander(f"Institutional accumulation {s['accum']:.0f}"):
             breakdown("Institutional accumulation", s["accum"], [(l, fv(l, v), p) for l, v, p, _ in s["a_detail"]])
         with st.expander("Intrinsic value and discount to fair value"):
             st.markdown(f"**{fmt_n(s.get('iv'))}** by {s['iv_method']} · discount to fair value "
-                        f"**{'< −200%' if engine.ok(s.get('mos')) and s['mos'] < -2 else fmt_pct(s.get('mos'), 0)}** · risk score {s['risk']:.0f}")
+                        f"**{'< −200%' if engine.ok(s.get('mos')) and s['mos'] < -2 else fmt_pct(s.get('mos'), 0)}** · risk score {f0(s['risk'])} (100 = safest)")
             st.write(s["iv_note"])
         for title, k_ in [("Why it is attractive", "why"), ("Why it may be mispriced", "mis"), ("Key risks", "risk"),
                           ("Potential catalysts", "cat"), ("Technical outlook", "tech"), ("Fundamental outlook", "fund")]:
@@ -358,20 +379,31 @@ elif layer.startswith("2"):
     with t2:
         st.subheader("Method & weights")
         st.write(("Every metric is a percentile rank against the whole scanned market" if SHORT else "Every metric is a percentile rank within the universe") + " (0 = worst, 100 = best), then averaged. Change weights and every page re-ranks.")
-        c = st.columns(7)
-        new = engine.Config(wV=c[0].number_input("Value %", 0, 100, int(cfg.wV)), wQ=c[1].number_input("Quality %", 0, 100, int(cfg.wQ)),
-                            wM=c[2].number_input("Momentum %", 0, 100, int(cfg.wM)), strong=c[3].number_input("Strong Buy ≥", 0, 100, int(cfg.strong)),
-                            buy=c[4].number_input("Buy ≥", 0, 100, int(cfg.buy)), watch=c[5].number_input("Watchlist ≥", 0, 100, int(cfg.watch)),
-                            sector_neutral=c[6].checkbox("Sector-neutral", cfg.sector_neutral))
+        c = st.columns(5)
+        w = dict(wV=c[0].number_input("Value %", 0, 100, int(cfg.wV)), wQ=c[1].number_input("Quality %", 0, 100, int(cfg.wQ)),
+                 wM=c[2].number_input("Momentum %", 0, 100, int(cfg.wM)), wH=c[3].number_input("Financial health %", 0, 100, int(cfg.wH)),
+                 wT=c[4].number_input("Technicals %", 0, 100, int(cfg.wT)))
+        c = st.columns(5)
+        new = engine.Config(**w, exceptional=c[0].number_input("Exceptional ≥", 0, 100, int(cfg.exceptional)),
+                            strong=c[1].number_input("Strong Buy ≥", 0, 100, int(cfg.strong)), buy=c[2].number_input("Buy ≥", 0, 100, int(cfg.buy)),
+                            watch=c[3].number_input("Watchlist ≥", 0, 100, int(cfg.watch)), sector_neutral=c[4].checkbox("Sector-neutral", cfg.sector_neutral))
         if new != cfg: ss.cfg = new; st.rerun()
         st.markdown("""
-**Value score**: P/E, forward P/E, PEG, P/B, EV/EBITDA, EV/Sales (lower is better), FCF yield (higher is better). A loss-maker scores 0 on that multiple; EV metrics are skipped for financials.
+**Overall score** = 35% Value + 25% Quality + 20% Momentum + 10% Financial health + 10% Technical setup. If a pillar has no data, it drops out and the others are re-weighted. Ratings: 90+ Exceptional, 80–89 Strong Buy, 70–79 Buy, 60–69 Watchlist, under 60 Avoid. Because every metric is a percentile, an average stock scores about 50, so most of the market lands in Avoid by design.
 
-**Quality score**: ROIC, ROE, ROA, gross margin, operating margin (higher is better), debt/equity (lower is better). ROA, gross margin and debt/equity are skipped for financials. ROIC = operating income × (1 − 21%) ÷ (debt + equity − cash).
+**Value (35%)**: P/E, PEG, P/B, EV/EBITDA (lower is better), FCF yield (higher is better). A loss-maker scores 0 on that multiple. EV/EBITDA is skipped for financials.
 
-**Momentum score**: above 50-day 10, above 200-day 10, golden/death cross 10, RS rating 15, 3/6/12-month returns 10 each, RSI 8, volume trend 7, accumulation 10.
+**Quality (25%)**: ROE, ROIC, ROA (higher is better), operating-margin stability (standard deviation of yearly operating margin over 4 years; lower is better). ROA is skipped for financials. ROIC = operating income × (1 − 21%) ÷ (debt + equity − cash).
 
-**Accumulation score**: change in top institutional holders' positions from the latest 13F (35%), up/down volume and 20- vs 100-day volume (25%), breaking resistance (20%), earnings revisions (20%, *proxy*: last EPS surprise and forward vs trailing EPS).
+**Momentum (20%)**: 6-month return, 12-month return and RS rating (0.4 × 3-month + 0.2 × 6/9/12-month return, ranked 1–99), equally weighted.
+
+**Financial health (10%)**: Altman Z-Score (1.2 WC/TA + 1.4 RE/TA + 3.3 EBIT/TA + 0.6 MVE/TL + 1.0 Sales/TA), Piotroski F-Score (nine tests on the last two fiscal years), debt/equity, interest coverage (EBIT ÷ interest). For banks and insurers only Piotroski is used.
+
+**Technical setup (10%)**: RSI(14) (best at 50–70, plus its 20-day direction), price above the 50-day and 200-day averages, golden/death cross, support/resistance (a breakout scores 100; otherwise more room between price and resistance relative to the support–resistance range scores higher).
+
+**Risk score (0–100, 100 = safest; not in the rank)**: Financial risk 40% (debt/equity, interest coverage, current ratio), Business quality 30% (ROIC, ROA, margin stability), Price risk 15% (beta, 1-year volatility, 1-year max drawdown), Earnings quality 15% (FCF ÷ net income, operating cash-flow growth). Position sizes in 3 · Act scale the risk budget by 0.5× (riskiest) to 1.5× (safest).
+
+**Accumulation score (shown, not ranked)**: change in top institutional holders' positions from the latest 13F (35%), up/down volume and 20- vs 100-day volume (25%), breaking resistance (20%), earnings revisions (20%, *proxy*: last EPS surprise and forward vs trailing EPS).
 
 **Intrinsic value** *(estimated)*: cost of equity = risk-free + β (capped 0.8–1.8) × ERP. Two-stage FCF DCF by default; Excess Returns for banks, brokers, AXP and Berkshire; EBITDA × 6.5 less net debt for energy (EV/DACF proxy); pharma (rNPV) and conglomerates (SOTP) use the DCF and are labelled proxies; captive-finance, utility and negative-FCF cases use an equity DCF on forward EPS.
 
@@ -393,8 +425,12 @@ else:
         c = st.columns([2, 1, 1])
         with c[0]: s = pick_ticker("act_t")
         acct = c[1].number_input("Account size $", 0, 100_000_000, 100_000, step=5000)
-        rp = c[2].number_input("Risk per trade %", 0.0, 10.0, 1.0, step=0.25) / 100
+        rp0 = c[2].number_input("Base risk per trade %", 0.0, 10.0, 1.0, step=0.25) / 100
+        mult = 0.5 + (s["risk"] if engine.ok(s.get("risk")) else 50) / 100
+        rp = rp0 * mult
         st.subheader(f"Trade plan: {s['t']}")
+        st.caption(f"Risk score {s['risk']:.0f}/100 (100 = safest) → risk budget {rp0:.2%} × {mult:.2f} = **{rp:.2%}** of the account on this trade."
+                   if engine.ok(s.get("risk")) else "No risk score, so the base risk budget is used.")
         st.caption(f"Last {s['price']:.2f} · ATR(14) {s['atr']:.2f} ({s['atr']/s['price']:.1%}) · " + ("**In the buy zone now**" if s["in_buy_zone"] else "Not in the buy zone") +
                    f" · target {s['tp']:.2f} ({s['tp_basis']})")
         price_chart(s, "act")
@@ -422,8 +458,8 @@ else:
     with t2:
         st.subheader("Portfolio")
         if not ss.portfolio:
-            ss.portfolio = {x["t"]: 1.0 for x in [x for x in U if x["rating"] in ("Strong Buy", "Buy")][:8]}
-            st.caption("Starting with a sample: the top-ranked Strong Buy and Buy names, equal weight.")
+            ss.portfolio = {x["t"]: 1.0 for x in U[:8]}
+            st.caption("Starting with a sample: the eight top-ranked names, equal weight.")
         pdf = pd.DataFrame({"Ticker": list(ss.portfolio), "Weight": list(ss.portfolio.values())})
         pdf = st.data_editor(pdf, num_rows="dynamic", width="stretch", key="port_ed",
                              column_config={"Ticker": st.column_config.SelectboxColumn(options=sorted(BY)), "Weight": st.column_config.NumberColumn(min_value=0.0, step=1.0)})
@@ -454,7 +490,7 @@ else:
                             f"\n- Largest sector {sec.idxmax()} at {sec.max():.0%}" + (" (over 40%)" if sec.max() > .4 else "") +
                             f"\n- Effective number of positions (1 ÷ HHI): {1/hhi:.1f} of {len(H)}"
                             f"\n- {sum(s['rating'] == 'Avoid' for s, _ in H)} rated Avoid; {sum(s['price'] < s['ma200'] for s, _ in H)} below their 200-day average"
-                            f"\n- Weighted risk score {wavg(lambda s: s['risk']):.0f}")
+                            f"\n- Weighted risk score {wavg(lambda s: s['risk'] if engine.ok(s.get('risk')) else 50):.0f} / 100 (100 = safest)")
             st.caption("Expected return (estimated) = dividend yield + growth estimate (capped 25%) + one third of the gap to intrinsic value (capped ±30%). Not a forecast.")
             st.download_button("Download portfolio (JSON)", json.dumps(ss.portfolio), "portfolio.json")
         up = st.file_uploader("Load a saved portfolio", type="json", key="pup")
@@ -480,7 +516,7 @@ else:
         if st.button("Clear alerts"): ss.alerts = []; st.rerun()
         st.markdown("#### Live signals")
         sig = {"In the buy zone": [s["t"] for s in U if s["in_buy_zone"]], "Undervalued by 20%+": [s["t"] for s in U if engine.ok(s.get("mos")) and s["mos"] >= .2],
-               "Breaking resistance": [s["t"] for s in U if s["breakout"]], "Strong Buy": [s["t"] for s in U if s["rating"] == "Strong Buy"],
+               "Breaking resistance": [s["t"] for s in U if s["breakout"]], "Strong Buy or better": [s["t"] for s in U if s["rating"] in ("Exceptional", "Strong Buy")],
                "Sales and EPS shrinking": [s["t"] for s in U if engine.ok(s.get("salesg")) and s["salesg"] < 0 and engine.ok(s.get("eps_next")) and engine.ok(s.get("eps_ttm")) and s["eps_next"] < s["eps_ttm"]]}
         cols = st.columns(len(sig))
         for col_, (k, v) in zip(cols, sig.items()):
