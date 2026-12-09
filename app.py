@@ -264,7 +264,7 @@ if layer.startswith("1"):
         st.dataframe(df[["#", "Ticker", "Company", "Sector", "Price", "Score", "Rating", "Value", "Quality", "Momentum", "Health", "Technical", "Risk (100=safest)", "Intrinsic value",
                          "Discount %", "Entry zone", "Stop", "R/R", "In buy zone"]], hide_index=True, width="stretch", column_config=NUMCFG, height=640)
         st.caption("Entry = balanced entry zone; Stop = normal stop; R/R = (target − entry) ÷ (entry − stop). Target = intrinsic value capped at the higher of the "
-                   "52-week high and analyst target, or next resistance when price is above value. Risk: higher = riskier.")
+                   "52-week high and analyst target, or next resistance when price is above value. Risk score: 100 = safest.")
 
     with t3:
         st.subheader("Backtest a screen")
