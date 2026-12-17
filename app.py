@@ -12,7 +12,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from vmrank import data, engine, pipeline
+from vmrank import data, engine, pipeline, rally
 from vmrank.universe import BENCHMARKS, UNIVERSE
 
 st.set_page_config(page_title="Value + Momentum Ranker", page_icon="📈", layout="wide")
@@ -67,6 +67,18 @@ def get_fund(tickers: tuple):
     except Exception as e:  # noqa: BLE001
         print("live fundamentals failed:", e)
     return {t: stored[t] for t in tickers if t in stored}, "last scan / snapshot"
+
+
+@st.cache_data(ttl=PRICE_TTL, show_spinner="Checking the market regime…")
+def get_regime():
+    try:
+        d = data.live_daily(["SPY", "^VIX"], period="2y")
+        r = rally.regime(d.get("SPY"), d.get("^VIX"))
+        if r["label"] != "Unknown":
+            return r, "live"
+    except Exception as e:  # noqa: BLE001
+        print("live regime failed:", e)
+    return None, None
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner="Pulling monthly history…")
@@ -199,9 +211,110 @@ def fv(k, v):
     return fmt_n(v, 0 if abs(v) >= 100 else 2)
 
 
+
+RR_SORT = {"pullback": ("z20", 1), "deep_value": ("value", -1), "leader": ("mom_adj", -1), "vol_shock": ("atr_ratio", -1)}
+RR_COLS = {"Price": "%.2f", "RSI(2)": "%.0f", "20d z": "%.1f", "RSI(14)": "%.0f", "vs 200d %": "%.1f", "From 52w high %": "%.1f", "12-1 mo %": "%.1f",
+           "Mom ÷ vol": "%.2f", "ATR 14/100": "%.2f", "Vol 20d/1y": "%.2f", "Value": "%.0f", "Quality": "%.0f", "Health": "%.0f", "Score": "%.0f",
+           "Piotroski": "%.0f", "Altman Z": "%.1f", "FCF yield %": "%.1f"}
+
+
+def rr_table(rows, key=None):
+    if key:
+        f, d = RR_SORT[key]
+        rows = sorted(rows, key=lambda r: d * r[f] if engine.ok(r.get(f)) else 1e9)
+    p = lambda v: v * 100 if engine.ok(v) else None
+    df = pd.DataFrame([{
+        "Ticker": r["t"], "Company": r.get("name"), "Sector": r.get("sector"),
+        "New today": "NEW" if r.get("new") else "", "Lists": ", ".join(rally.LISTS[k] for k in r["lists"]), "Flags": ", ".join(r["flags"]),
+        "Price": r["price"], "RSI(2)": r["rsi2"], "20d z": r["z20"], "RSI(14)": r["rsi14"], "vs 200d %": p(r["price"] / r["ma200"] - 1),
+        "From 52w high %": p(r["dd52"]), "12-1 mo %": p(r["mom12_1"]), "Mom ÷ vol": r.get("mom_adj"), "ATR 14/100": r["atr_ratio"], "Vol 20d/1y": r["vol_ratio"],
+        "Value": r.get("value"), "Quality": r.get("quality"), "Health": r.get("health"), "Score": r.get("score"),
+        "Piotroski": r.get("piotroski"), "Altman Z": r.get("altman"), "FCF yield %": p(r.get("fcfy"))} for r in rows])
+    if not len(df):
+        st.info("No stocks pass these rules today."); return
+    st.dataframe(df, hide_index=True, width="stretch", height=min(560, 38 + 35 * len(df)),
+                 column_config={c: st.column_config.NumberColumn(format=f) for c, f in RR_COLS.items()})
+
+
+def rally_tab():
+    st.subheader("Rally & Rebound")
+    RR = data.load_rally()
+    reg, reg_mode = get_regime()
+    if not reg and RR: reg, reg_mode = RR["regime"], f"last scan ({RR['as_of']})"
+    if reg and reg.get("label") != "Unknown":
+        box = {"Rally": st.success, "Caution": st.warning, "Panic / rebound": st.error}[reg["label"]]
+        bits = []
+        if engine.ok(reg.get("vix")): bits.append(f"VIX {reg['vix']:.1f}")
+        if engine.ok(reg.get("spy")): bits.append(f"S&P 500 (SPY) {'above' if reg['spy'] > reg['spy_ma200'] else 'below'} its 200-day average, {reg['spy_dd']*100:.1f}% from its 52-week high")
+        box(f"**Market regime: {reg['label']}** · {' · '.join(bits)}  \n{reg['advice']}")
+        st.caption(f"Regime data: {reg_mode}. Rally = SPY above its 200-day and VIX under 20 · Caution = SPY below its 200-day or VIX 20–30 · "
+                   "Panic / rebound = VIX above 30 or SPY 15% or more below its 52-week high.")
+    else:
+        st.caption("Market regime unavailable (SPY/VIX could not be fetched).")
+
+    scopes = (["Whole market (last scan)"] if RR else []) + ["My shortlist (live prices)"]
+    scope = st.radio("Scan", scopes, horizontal=True, key="rr_scope",
+                     help="Whole market = every stock the daily scan scored, as of its last run. Shortlist = the names in this app, on live prices.")
+    if scope.startswith("Whole"):
+        rows, new_ok = RR["rows"], len(RR.get("history", [])) > 1
+        st.caption(f"{RR['scored']:,} stocks scored in the scan of {RR['as_of']} (prices to {RR['date']}). "
+                   "**New today** = on a list now but not in the previous scan.")
+    else:
+        rows, new_ok = rally.classify(U, daily), False
+        st.caption(f"{len(U)} shortlist names on {px_mode} prices. The 12-1 momentum cut-off and Value floor are taken within the shortlist here.")
+    if not RR:
+        st.info("The whole-market lists appear after the next 'Market scan' run.")
+
+    counts = {k: sum(k in r["lists"] for r in rows) for k in rally.LISTS}
+    n_new = sum(bool(r.get("new")) for r in rows)
+    tabs = st.tabs([f"New today ({n_new})"] + [f"{v} ({counts[k]})" for k, v in rally.LISTS.items()])
+    with tabs[0]:
+        if not new_ok:
+            st.info("New today needs two scans to compare, so it starts after the next whole-market scan." if scope.startswith("Whole")
+                    else "New today is tracked for the whole-market scan; switch the scan above.")
+        else:
+            for k, v in rally.LISTS.items():
+                nr = [r for r in rows if k in r.get("new", [])]
+                if nr:
+                    st.markdown(f"**{v}** · {len(nr)} new")
+                    rr_table(nr, k)
+            if not n_new: st.info("Nothing new on any list since the previous scan.")
+    desc = {
+        "pullback": "A short-term dip inside a long-term uptrend, in a company with a sound balance sheet. Sorted by how stretched below its 20-day average it is.",
+        "deep_value": "Higher risk: far below its high and its 200-day average, but cheap, financially healthy, and already bouncing. Sorted by Value score.",
+        "leader": "Sustained rally: strong 12-1 month momentum near the 52-week high with a rising trend. Value is a guardrail, not the driver. Sorted by momentum per unit of volatility.",
+        "vol_shock": "Daily range or volatility is at least 1.5× its normal level. Expect big moves either way; size down. Sorted by ATR 14/100.",
+    }
+    for tab, k in zip(tabs[1:], rally.LISTS):
+        with tab:
+            st.caption(desc[k])
+            rr_table([r for r in rows if k in r["lists"]], k)
+
+    with st.expander("Rules and research behind these lists"):
+        st.markdown(f"""
+**Pullback in an uptrend**: close above the 200-day MA · RSI(2) ≤ {rally.RSI2_MAX} or 20-day z-score ≤ {rally.Z_MAX:g} ·
+Piotroski ≥ {rally.PIOTROSKI_MIN}, Altman Z ≥ {rally.ALTMAN_MIN} (not applied to financials), positive free cash flow.
+
+**Deep-value rebound**: ≥ {abs(rally.DEEP_DD)*100:.0f}% below the 52-week high and below the 200-day MA · RSI(14) under {rally.RSI14_LOW} in the last 10 days
+and the close back above the 10-day MA · Value ≥ {rally.DEEP_VALUE_MIN} and Financial health ≥ {rally.DEEP_HEALTH_MIN}.
+
+**Momentum leader**: close > 50-day MA > 200-day MA, 200-day rising over 20 days · 12-1 month return in the top {(1-rally.MOM_TOP)*100:.0f}% of the scan ·
+within {abs(rally.NEAR_HIGH)*100:.0f}% of the 52-week high · positive free cash flow and Value not in the bottom {rally.VALUE_FLOOR_PCT*100:.0f}%.
+
+**Volatility shock**: ATR(14) ÷ ATR(100) ≥ {rally.SHOCK} or 20-day vol ÷ 1-year vol ≥ {rally.SHOCK}.
+
+**Flags**: *capitulation volume* = a down day on ≥ {rally.CAPITULATION_VOL:g}× the 20-day average volume in the last 3 sessions · *turning up* = close above the prior day's high ·
+*squeeze* = Bollinger bandwidth at its 6-month low · *extended* = ≥ {rally.EXT_MA50*100:.0f}% above the 50-day MA or RSI(14) above {rally.EXT_RSI}.
+
+Research: Asness, Moskowitz & Pedersen, *Value and Momentum Everywhere* (2013) · Daniel & Moskowitz, *Momentum Crashes* (2016) ·
+Barroso & Santa-Clara, *Momentum Has Its Moments* (2015) · George & Hwang, *The 52-Week High and Momentum Investing* (2004) ·
+Jegadeesh (1990) and Lehmann (1990) on short-term reversal · Connors' RSI(2) · Faber's 10-month trend filter. These are screens, not advice.
+""")
+
+
 # ================================================================ LAYER 1: DISCOVER
 if layer.startswith("1"):
-    t1, t2, t3 = st.tabs(["Screener", "Best opportunities", "Backtest"])
+    t1, t2, t3, t4 = st.tabs(["Screener", "Best opportunities", "Backtest", "Rally & Rebound"])
     with t1:
         c1, c2 = st.columns([3, 2])
         with c1:
@@ -308,6 +421,9 @@ if layer.startswith("1"):
                          column_config={c: st.column_config.NumberColumn(format="%.1f%%") for c in ["Total return", "Annualized", "Max drawdown"]} | {"Sharpe": st.column_config.NumberColumn(format="%.2f")})
             st.caption(f"Monthly data: {m_mode}. Equal weight, monthly rebalance, no costs. Sharpe uses 2.3%/yr (average 3-month T-bill 2016–2026). "
                        "FTSE 100 is the price index in GBP (no dividends), so it understates UK returns by about 3–4%/yr.")
+
+    with t4:
+        rally_tab()
 
 # ================================================================ LAYER 2: ANALYZE
 elif layer.startswith("2"):
