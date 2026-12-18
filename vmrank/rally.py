@@ -14,6 +14,9 @@ Pure functions over pandas frames and plain dicts, so they run in the scan, the 
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -25,6 +28,17 @@ LISTS = {
     "leader": "Momentum leader",
     "vol_shock": "Volatility shock",
 }
+
+DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "rally_rebound.json"
+
+
+def load() -> dict | None:
+    """data/rally_rebound.json written by the market scan, or None before the first scan that includes it.
+
+    Lives here rather than in vmrank.data so a hot-reloaded app never depends on a stale copy of that module.
+    """
+    return json.loads(DATA_FILE.read_text()) if DATA_FILE.exists() else None
+
 
 # thresholds (one place, so the app's method notes and the scan stay in step)
 RSI2_MAX, Z_MAX = 10, -2.0
