@@ -156,11 +156,28 @@ Build a screen from any metric with `>` or `<` (for example ROIC > 15, PEG < 1.5
 
 The app has five rule types: enters buy zone, becomes undervalued (discount ≥ x%), breaks resistance, exceeds a target score, and fundamentals deteriorate (quality falls x points, or forward EPS below trailing while sales shrink). Rules can target one stock or all stocks (`*`). In the app they are checked on every refresh. The scheduled GitHub Action checks them every 15 minutes in market hours and emails new triggers (see below).
 
+### Rally & Rebound (Discover tab)
+
+The daily scan also runs four rule-based lists over **every scored stock** (about 1,400), not just the shortlist, and writes them to `data/rally_rebound.json` with 30 days of history. The rules come from the research on mean reversion, volatility regimes and momentum (sources in the app's "Rules and research" panel); thresholds live in `vmrank/rally.py`.
+
+| List | Rules (all must pass) | Sorted by |
+|---|---|---|
+| Pullback in an uptrend | close > 200-day MA · RSI(2) ≤ 10 or 20-day z-score ≤ −2 · Piotroski ≥ 5, Altman Z ≥ 1.8 (non-financials), FCF > 0 | most stretched (20-day z) |
+| Deep-value rebound (higher risk) | ≥ 25% below the 52-week high and below the 200-day MA · RSI(14) < 30 in the last 10 days and close back above the 10-day MA · Value ≥ 70, Health ≥ 60 | Value score |
+| Momentum leader | close > 50-day > 200-day MA, 200-day rising over 20 days · 12-1 return in the top 20% · within 10% of the 52-week high · FCF > 0, Value not in the bottom 10% | 12-1 return ÷ 1-year volatility |
+| Volatility shock | ATR(14) ÷ ATR(100) ≥ 1.5 or 20-day vol ÷ 1-year vol ≥ 1.5 | ATR ratio |
+
+Flags shown beside each name: *capitulation volume* (a down day on ≥ 2× the 20-day average volume in the last 3 sessions), *turning up* (close above the prior day's high), *squeeze* (Bollinger bandwidth at a 6-month low), *extended* (≥ 20% above the 50-day MA or RSI(14) > 80).
+
+**Market regime banner** (live SPY and VIX, falling back to the scan's values): *Rally* = SPY above its 200-day MA and VIX < 20 (lean on momentum, value as a guardrail) · *Caution* = SPY below its 200-day MA or VIX 20–30 · *Panic / rebound* = VIX > 30 or SPY ≥ 15% below its 52-week high (momentum crash risk; the rebound lists lead).
+
+**New today** lists the names that joined a list since the previous scan. A toggle re-runs the same rules on the shortlist with live prices.
+
 ### Three layers
 
 | Layer | Question | Pages |
 |---|---|---|
-| 1 · Discover | Which stocks meet my criteria? | Value × Momentum map, Top 10, screener, Best Opportunities, Backtest |
+| 1 · Discover | Which stocks meet my criteria? | Value × Momentum map, Top 10, screener, Best Opportunities, Backtest, Rally & Rebound |
 | 2 · Analyze | Why do they meet my criteria? | Table of the stocks ticked in the Discover screener (or the whole shortlist): price, score, V/Q/M, accumulation, risk, intrinsic value, discount to fair value. Click a row for expandable sections below it: price chart, value/quality/momentum/accumulation breakdowns, intrinsic value, the six thesis sections, trade plan summary. Plus Method & weights. |
 | 3 · Act | Where do I enter, where's my stop, what's my risk/reward? | Trade plan with chart, entries, stops, R/R and sizing; Portfolio; Alerts |
 
@@ -174,7 +191,8 @@ vmrank/pipeline.py         joins prices and fundamentals, re-prices multiples, s
 vmrank/alerts.py           alert rules (shared by app and scheduled watch)
 vmrank/universe.py         fallback 67-name universe and benchmarks
 vmrank/market.py           US listings, chunked downloads, liquidity filter
-scripts/scan_market.py     whole-market scan → data/shortlist.json + data/market_ref.json
+vmrank/rally.py            Rally & Rebound signals, lists, market regime, new-today history
+scripts/scan_market.py     whole-market scan → data/shortlist.json, data/market_ref.json, data/rally_rebound.json
 .github/workflows/scan.yml daily scan, commits the shortlist
 data/                      shortlist + market reference (from the scan); snapshot from the 4 Dec 2026 close (fallback)
 scripts/check_alerts.py    scheduled alert check + email

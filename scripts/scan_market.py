@@ -16,6 +16,7 @@ Steps
 Outputs (committed by the GitHub Action, read by the app and the alert watch)
   data/shortlist.json   the 60 names, their scores, and their fundamentals
   data/market_ref.json  the market-wide metric values the app ranks the 60 against
+  data/rally_rebound.json  Rally & Rebound lists across the whole scanned market, the regime, and 30 days of history
 
 Run: python scripts/scan_market.py [--size 60] [--max-scan 1500]
 """
@@ -31,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from vmrank import data, engine, market, pipeline  # noqa: E402
+from vmrank import data, engine, market, pipeline, rally  # noqa: E402
 from vmrank.universe import UNIVERSE  # noqa: E402
 
 CACHE = ROOT / ".scan_cache"
@@ -129,6 +130,28 @@ def main():
     sectors = {}
     for s in short: sectors[s["sector"]] = sectors.get(s["sector"], 0) + 1
     log(f"shortlist: {len(short)} names; sectors {sectors}")
+    rally_rebound(U, daily)
+
+
+def rally_rebound(U: list[dict], daily: dict) -> None:
+    """Rally & Rebound lists over every scored stock, the SPY/VIX regime, and 'new today' vs the previous scan."""
+    try:
+        mkt = market.download(["SPY", "^VIX"], period="2y")
+        reg = rally.regime(mkt.get("SPY"), mkt.get("^VIX"))
+        rows = rally.classify(U, daily)
+        f = ROOT / "data" / "rally_rebound.json"
+        prev = json.loads(f.read_text()) if f.exists() else None
+        date = max((r["last_date"] for r in rows), default=datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+        hist, new = rally.update_history(prev, rows, date)
+        for r in rows:
+            r["new"] = [k for k in r["lists"] if r["t"] in new[k]]
+        out = {"as_of": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "date": date, "scored": len(U),
+               "regime": reg, "rows": rows, "new": new, "history": hist}
+        f.write_text(json.dumps(out, indent=0, default=str))
+        log(f"rally & rebound: regime {reg['label']}; " + ", ".join(f"{k} {len(v)}" for k, v in hist[-1]["lists"].items())
+            + "; new today " + ", ".join(f"{k} {len(v)}" for k, v in new.items()))
+    except Exception as e:  # noqa: BLE001  never lose the shortlist over this
+        log("rally & rebound failed:", e)
 
 
 if __name__ == "__main__":
