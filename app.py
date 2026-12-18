@@ -238,7 +238,7 @@ def rr_table(rows, key=None):
 
 def rally_tab():
     st.subheader("Rally & Rebound")
-    RR = data.load_rally()
+    RR = rally.load()
     reg, reg_mode = get_regime()
     if not reg and RR: reg, reg_mode = RR["regime"], f"last scan ({RR['as_of']})"
     if reg and reg.get("label") != "Unknown":

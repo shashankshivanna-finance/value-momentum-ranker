@@ -223,11 +223,5 @@ def load_market_ref() -> list[dict] | None:
     return json.loads(f.read_text()) if f.exists() else None
 
 
-def load_rally() -> dict | None:
-    """data/rally_rebound.json written by the market scan, or None before the first scan that includes it."""
-    f = SNAP / "rally_rebound.json"
-    return json.loads(f.read_text()) if f.exists() else None
-
-
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
