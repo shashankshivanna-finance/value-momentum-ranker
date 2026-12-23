@@ -1,9 +1,9 @@
 {
- "as_of": "2026-12-22 03:27 UTC",
+ "as_of": "2026-12-23 02:23 UTC",
  "method": "35% Value / 25% Quality / 20% Momentum / 10% Financial health / 10% Technicals, percentiles across the scanned market",
  "universe": {
-  "listed": 5483,
-  "priced": 5479,
+  "listed": 5482,
+  "priced": 5481,
   "liquid": 1996,
   "scanned": 1500,
   "scored": 1464,
@@ -87,7 +87,7 @@
    "health": 61.51,
    "technical": 67.07,
    "risk": 63.99,
-   "accum": 10.36,
+   "accum": 10.57,
    "altman": 3.66,
    "piotroski": 7.0
   },
@@ -123,7 +123,7 @@
    "health": 63.24,
    "technical": 45.31,
    "risk": 62.75,
-   "accum": 2.95,
+   "accum": 2.93,
    "altman": 3.67,
    "piotroski": 7.0
   },
@@ -159,7 +159,7 @@
    "health": 51.92,
    "technical": 65.43,
    "risk": 54.83,
-   "accum": 9.61,
+   "accum": 9.82,
    "altman": 3.61,
    "piotroski": 7.0
   },
@@ -195,7 +195,7 @@
    "health": 56.84,
    "technical": 61.26,
    "risk": 59.36,
-   "accum": 21.2,
+   "accum": 21.18,
    "altman": 1.75,
    "piotroski": 7.0
   },
@@ -213,7 +213,7 @@
    "health": 36.27,
    "technical": 95.48,
    "risk": 56.33,
-   "accum": 62.23,
+   "accum": 62.22,
    "altman": 2.17,
    "piotroski": 6.0
   },
@@ -231,7 +231,7 @@
    "health": 61.95,
    "technical": 68.72,
    "risk": 64.55,
-   "accum": 37.52,
+   "accum": 37.51,
    "altman": 2.34,
    "piotroski": 7.0
   },
@@ -303,7 +303,7 @@
    "health": 61.71,
    "technical": 83.61,
    "risk": 52.41,
-   "accum": 52.24,
+   "accum": 52.21,
    "altman": 5.92,
    "piotroski": 5.6
   },
@@ -357,7 +357,7 @@
    "health": 64.18,
    "technical": 67.37,
    "risk": 62.48,
-   "accum": 19.0,
+   "accum": 18.99,
    "altman": 5.72,
    "piotroski": 6.0
   },
@@ -429,7 +429,7 @@
    "health": 66.71,
    "technical": 67.93,
    "risk": 63.89,
-   "accum": 23.23,
+   "accum": 23.25,
    "altman": 5.69,
    "piotroski": 6.0
   },
@@ -465,7 +465,7 @@
    "health": 53.04,
    "technical": 41.99,
    "risk": 60.47,
-   "accum": 14.97,
+   "accum": 14.95,
    "altman": 2.3,
    "piotroski": 6.0
   },
@@ -501,7 +501,7 @@
    "health": 49.82,
    "technical": 45.79,
    "risk": 60.79,
-   "accum": 10.5,
+   "accum": 10.48,
    "altman": 2.63,
    "piotroski": 5.0
   },
@@ -573,7 +573,7 @@
    "health": 79.39,
    "technical": 69.28,
    "risk": 73.19,
-   "accum": 29.53,
+   "accum": 29.52,
    "altman": 5.59,
    "piotroski": 7.0
   },
@@ -609,7 +609,7 @@
    "health": 79.9,
    "technical": 62.04,
    "risk": 65.03,
-   "accum": 22.05,
+   "accum": 22.03,
    "altman": 5.67,
    "piotroski": 8.0
   },
@@ -645,7 +645,7 @@
    "health": 61.83,
    "technical": 47.31,
    "risk": 56.43,
-   "accum": 21.11,
+   "accum": 21.13,
    "altman": 2.61,
    "piotroski": 7.0
   },
@@ -699,7 +699,7 @@
    "health": 86.96,
    "technical": 80.44,
    "risk": 77.52,
-   "accum": 36.52,
+   "accum": 36.51,
    "altman": 16.83,
    "piotroski": 7.0
   },
@@ -753,7 +753,7 @@
    "health": 75.64,
    "technical": 77.46,
    "risk": 74.43,
-   "accum": 66.91,
+   "accum": 66.9,
    "altman": 7.13,
    "piotroski": 6.8
   },
@@ -771,7 +771,7 @@
    "health": 63.39,
    "technical": 56.84,
    "risk": 72.04,
-   "accum": 28.8,
+   "accum": 28.79,
    "altman": null,
    "piotroski": 7.7
   },
@@ -807,7 +807,7 @@
    "health": 35.89,
    "technical": 79.16,
    "risk": 47.09,
-   "accum": 44.14,
+   "accum": 44.11,
    "altman": 1.4,
    "piotroski": 6.0
   },
@@ -825,7 +825,7 @@
    "health": 57.79,
    "technical": 94.79,
    "risk": 62.21,
-   "accum": 47.74,
+   "accum": 47.73,
    "altman": 3.93,
    "piotroski": 6.8
   },
@@ -861,7 +861,7 @@
    "health": 91.9,
    "technical": 51.8,
    "risk": 66.53,
-   "accum": 35.36,
+   "accum": 35.38,
    "altman": 13.87,
    "piotroski": 8.0
   },
@@ -897,7 +897,7 @@
    "health": 61.43,
    "technical": 53.19,
    "risk": 56.76,
-   "accum": 24.53,
+   "accum": 24.52,
    "altman": 4.48,
    "piotroski": 7.0
   },
@@ -915,7 +915,7 @@
    "health": 77.35,
    "technical": 81.63,
    "risk": 67.35,
-   "accum": 33.22,
+   "accum": 33.21,
    "altman": 3.33,
    "piotroski": 8.0
   },
@@ -933,7 +933,7 @@
    "health": 23.12,
    "technical": 89.76,
    "risk": 45.98,
-   "accum": 74.85,
+   "accum": 74.83,
    "altman": 1.51,
    "piotroski": 6.0
   },
@@ -969,7 +969,7 @@
    "health": 58.69,
    "technical": 76.06,
    "risk": 61.86,
-   "accum": 25.93,
+   "accum": 25.9,
    "altman": 1.66,
    "piotroski": 6.0
   },
@@ -1005,7 +1005,7 @@
    "health": 63.34,
    "technical": 65.46,
    "risk": 70.84,
-   "accum": 54.91,
+   "accum": 54.96,
    "altman": 2.86,
    "piotroski": 4.5
   },
@@ -1041,7 +1041,7 @@
    "health": 53.26,
    "technical": 83.29,
    "risk": 54.81,
-   "accum": 36.18,
+   "accum": 36.16,
    "altman": 2.71,
    "piotroski": 7.0
   },
@@ -1077,7 +1077,7 @@
    "health": 69.11,
    "technical": 79.41,
    "risk": 62.53,
-   "accum": 34.86,
+   "accum": 35.05,
    "altman": 6.25,
    "piotroski": 6.0
   },
@@ -1131,7 +1131,7 @@
    "health": 53.31,
    "technical": 47.83,
    "risk": 56.02,
-   "accum": 33.56,
+   "accum": 33.51,
    "altman": 2.65,
    "piotroski": 7.0
   },
@@ -1149,7 +1149,7 @@
    "health": 68.35,
    "technical": 54.46,
    "risk": 54.21,
-   "accum": 27.86,
+   "accum": 27.85,
    "altman": 2.67,
    "piotroski": 8.0
   }
